@@ -48,7 +48,7 @@ const queueSpec: Spec<z.infer<typeof QueueArgs>> = {
     properties: {
       product: {
         type: "string",
-        description: "Product id, from threadhawk_products (e.g. live-conquest).",
+        description: "Product id, from threadhawk_products (e.g. liveconquest).",
       },
       status: {
         type: "string",

@@ -52,7 +52,7 @@ function card(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 const queue = (cards: Record<string, unknown>[]) => ({
-  product: "live-conquest",
+  product: "liveconquest",
   status: "review",
   sort: "priority",
   venue: null,
@@ -65,10 +65,10 @@ describe("requests", () => {
   test("the queue URL carries product, status, sort and venue, and the bearer token", async () => {
     const seen = stubFetch(() => json(queue([card()])));
     const { callTool } = fakeApi({ secrets: { apiToken: TOKEN } });
-    const text = await callTool("threadhawk_queue", { product: "live-conquest", venue: "r1" });
+    const text = await callTool("threadhawk_queue", { product: "liveconquest", venue: "r1" });
     expect(seen).toEqual([
       {
-        url: "https://threadhawk.artemisrec.com/api/v1/queue?product=live-conquest&status=review&sort=priority&venue=r1",
+        url: "https://threadhawk.artemisrec.com/api/v1/queue?product=liveconquest&status=review&sort=priority&venue=r1",
         authorization: `Bearer ${TOKEN}`,
       },
     ]);
@@ -80,14 +80,14 @@ describe("requests", () => {
     const seen = stubFetch(() =>
       json({
         products: [
-          { id: "live-conquest", name: "Live Conquest", url: "https://lc", status: "active" },
+          { id: "liveconquest", name: "Live Conquest", url: "https://lc", status: "active" },
         ],
       }),
     );
     const { callTool } = fakeApi({ settings: { baseUrl: "http://127.0.0.1:8768/" } });
     const text = await callTool("threadhawk_products", {});
     expect(seen).toEqual([{ url: "http://127.0.0.1:8768/api/v1/products", authorization: null }]);
-    expect(text).toBe("- live-conquest: Live Conquest (active) https://lc");
+    expect(text).toBe("- liveconquest: Live Conquest (active) https://lc");
   });
 
   test("thread by id", async () => {
@@ -192,11 +192,11 @@ describe("cards", () => {
     stubFetch(() => json(queue(cards)));
     const { callTool } = fakeApi({ secrets: { apiToken: TOKEN } });
     const text = await callTool("threadhawk_queue", {
-      product: "live-conquest",
+      product: "liveconquest",
       offset: 1,
       limit: 1,
     });
-    expect(text).toContain("# live-conquest: review (3 cards, every venue, sorted by priority)");
+    expect(text).toContain("# liveconquest: review (3 cards, every venue, sorted by priority)");
     expect(text).toContain("Cards 2–2 of 3.");
     expect(text).toContain("## 2. T2");
     expect(text).not.toContain("T1");
