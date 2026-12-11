@@ -1,0 +1,25 @@
+{
+  "id": "threadhawk",
+  "name": "Threadhawk",
+  "description": "Threadhawk's review queue from any session: the products it watches, the threads waiting for review with their draft replies, and a thread's whole text. Read-only: nothing is approved, skipped or posted.",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "prompt": "prompt.md",
+  "settings": [
+    {
+      "id": "apiToken",
+      "label": "API token",
+      "description": "THREADHAWK_API_TOKEN, the dashboard's API token. Not needed for a local dashboard with auth off.",
+      "type": "secret",
+      "default": false
+    },
+    {
+      "id": "baseUrl",
+      "label": "Dashboard URL",
+      "description": "Where Threadhawk runs, e.g. http://127.0.0.1:8768 for a local dashboard.",
+      "type": "string",
+      "default": "https://threadhawk.artemisrec.com"
+    }
+  ],
+  "vault": ["threadhawk-api"]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "prifly-ext-threadhawk",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "description": "A prifly extension: Threadhawk's review queue from any session — products, the queue's cards with their draft replies, a thread's text. Read-only.",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "biome check ."
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.14",
+    "@prifly/extension-api": "github:jimmy927/prifly-extension-api#v0.18.1",
+    "@types/bun": "^1.1.14",
+    "typescript": "^7.0.2"
+  }
+}
