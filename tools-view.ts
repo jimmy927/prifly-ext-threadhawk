@@ -20,7 +20,7 @@ import {
   screenOf,
   tabWord,
 } from "./env";
-import { formatFacts, formatThread, policy } from "./format";
+import { cardFacts, formatFacts, formatThread, policy } from "./format";
 import type { Order } from "./orders";
 import { ApiProductFacts, ApiQueue, ApiThread, MATCH_STATUSES } from "./schemas";
 import { OLD_PRIFLY, showView, viewApi } from "./view";
@@ -194,11 +194,46 @@ async function cardLines(env: Env, matchId: number): Promise<string[]> {
   if (card.ok) {
     lines.push(`Promo policy: ${policy(card.value)}.`);
     lines.push(card.value.draft === null ? "It has no reply yet." : "It has a reply.");
+    lines.push(...cardFacts(card.value));
   }
   if (unsaved) {
     lines.push("The person has typed text for this reply in the page and not saved it.");
   }
   return lines;
+}
+
+/** Where to look for a thread's match, most likely first. */
+const SEARCH_TABS = [
+  "review",
+  "draft",
+  "approved",
+  "skipped",
+  "posted",
+  "parked",
+  "judge",
+  "rejected",
+];
+
+/**
+ * The match a thread belongs to when only the thread id is known: Threadhawk has no route for it, so the
+ * queues are read, the product on screen first. Null when none lists it (a long queue is cut).
+ */
+async function matchOfThread(env: Env, threadId: number): Promise<number | null> {
+  const all = await readProducts(env);
+  if (!all.ok) return null;
+  const onScreen = screenOf(env)?.product;
+  const products = [...all.value].sort(
+    (a, b) => Number(b.id === onScreen) - Number(a.id === onScreen),
+  );
+  for (const tab of SEARCH_TABS) {
+    for (const product of products) {
+      const path = `queue?${new URLSearchParams({ product: product.id, status: tab })}`;
+      const got = await read(env.target, path, ApiQueue);
+      const hit = got.ok ? got.data.cards.find((c) => c.threadId === threadId) : undefined;
+      if (hit !== undefined) return hit.matchId;
+    }
+  }
+  return null;
 }
 
 export async function runThread(env: Env, a: z.infer<typeof ThreadArgs>): Promise<string> {
@@ -211,6 +246,15 @@ export async function runThread(env: Env, a: z.infer<typeof ThreadArgs>): Promis
   if (onScreen && screen.matchId !== null) {
     head.push(...(await cardLines(env, screen.matchId)));
     if (a.forReply === true) await markWriting(env, screen.matchId);
+  } else {
+    const matchId = await matchOfThread(env, threadId);
+    head.push(
+      ...(matchId === null
+        ? [
+            `Match id: not found in the queues; take it from the queue card to evaluate this thread.`,
+          ]
+        : await cardLines(env, matchId)),
+    );
   }
   return [...head, ...(head.length > 0 ? [""] : []), formatThread(thread)].join("\n");
 }

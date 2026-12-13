@@ -41,3 +41,20 @@ test("every request carries a signal", async () => {
   expect(signals.every((s) => s !== undefined)).toBe(true);
   expect(signals).toHaveLength(2);
 });
+
+test("by default a GET waits READ_MS and a POST WRITE_MS", async () => {
+  const waits: number[] = [];
+  const real = AbortSignal.timeout;
+  AbortSignal.timeout = ((ms: number) => {
+    waits.push(ms);
+    return real.call(AbortSignal, ms);
+  }) as typeof AbortSignal.timeout;
+  globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch;
+  try {
+    await call(target, "GET", "products");
+    await call(target, "POST", "act", { matchId: 1 });
+  } finally {
+    AbortSignal.timeout = real;
+  }
+  expect(waits).toEqual([READ_MS, WRITE_MS]);
+});

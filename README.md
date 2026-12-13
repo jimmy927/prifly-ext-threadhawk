@@ -4,8 +4,9 @@ A prifly extension (0.2.0): Threadhawk's review queue beside the chat, and
 tools to work it from any session. Click **Threadhawk 55** in the status bar,
 or say "open Live Conquest's queue" in a session, and Threadhawk's page opens
 in the session's App tab. Say "write the reply to this" and the session knows
-which thread is on screen. **Nothing is ever posted to a forum by software:**
-you post by hand and give the address.
+which thread is on screen. **Software never presses Post:** a session may
+type an approved reply into the reply box in prifly's Browser tab, you press
+Post, and the address is recorded.
 
 ## Tools
 
@@ -13,12 +14,23 @@ Read (they work against any Threadhawk with `/api/v1`):
 
 - `threadhawk_products`: the products and their ids.
 - `threadhawk_queue` (`product`, `status` = review, `sort` = priority, `venue`,
-  `offset` = 0, `limit` = 20, at most 100): the cards as Markdown.
+  `offset` = 0, `limit` = 20, at most 100): the cards as Markdown, with
+  relevance, audience, who evaluated, skip reason, the thread's address, the
+  article link and the posted address. `draft` is the threads waiting to be read.
 - `threadhawk_thread` (`threadId` optional = the thread on screen, `forReply`):
-  a thread's whole stored text; for the thread on screen the answer also names
-  match id, title, venue, promo policy, whether it has a reply and whether the
-  person has typed text in the page that is not saved.
-- `threadhawk_product` (`product` optional): the product's approved facts.
+  a thread's whole stored text; the answer also names the match id, title,
+  venue, promo policy, relevance, audience, who evaluated, skip reason, the
+  thread's address, the article link, the posted address, whether it has a
+  reply and whether the person has typed text in the page that is not saved.
+  Read by `threadId` alone, the match is found in the queues, so the thread
+  can be evaluated.
+- `threadhawk_product` (`product` optional): the product's approved facts and
+  the audience keys (with status).
+- `threadhawk_prepare_post` (`match` optional): read-only. For an approved
+  reply: its thread address, article link, venue, promo policy, reply window,
+  check flag and the exact text between BEGIN and END marks. Refuses in one
+  sentence when it is already posted, not approved, has no reply, is closed or
+  the person has unsaved text on it. It opens and posts nothing.
 - `threadhawk_open` (`product` by name or id, case-insensitive, `tab`, `venue`,
   `match`): shows the page. Needs prifly's session views; on an older prifly
   it says to update and the other tools still work.
@@ -29,7 +41,17 @@ told as "This Threadhawk cannot save yet"):
 - `threadhawk_save_draft` (`text`, `match` optional = card on screen): no
   card; the person sees the reply in the page. The answer is "Draft saved. The
   check found nothing." or "…The check says: it <flag>."
-- `threadhawk_approve` / `threadhawk_skip` (`matches`, 1 to 50, `reason`):
+- `threadhawk_evaluate` (`match` optional, `relevance` 0 to 100, `asks`, `fit`,
+  `angle` up to 2000 characters each, `promoPolicy`, `audience` key or null,
+  `model` required = the session's own model id, `reply` optional): saves the
+  evaluation and the reply in one call, no card. A thread waiting to be read
+  moves to review. An older Threadhawk answers "cannot save evaluations yet"
+  and nothing is saved.
+- `threadhawk_skip` (`matches` with one shared `reason`, or `reasons:
+  [{match, reason}]`): the card shows each thread with its reason, and the
+  reason is stored (300 characters). A Threadhawk that cannot store it gets the
+  skip again without it, and the answer says so. `threadhawk_approve`
+  (`matches`, `reason` as a line on the card only) is the other half:
   one confirm card naming every thread, with "Always allow" for the session
   where prifly has `confirm-allow`. The approve card says which threads have
   no reply (Threadhawk's server then writes one with Gemini 3.8 Flash) and
@@ -37,6 +59,12 @@ told as "This Threadhawk cannot save yet"):
   run names what was done and what was not, and why.
 - `threadhawk_posted` (`url`, `match`, `elsewhere`): always a card with the
   thread and the address; a refused address comes back in the server's words.
+  After posted or skipped the page moves to the next review thread.
+
+Posting (instructions in `prompt.md`, not run against a real site yet): on
+the person's ask, for one thread, the session opens the thread in the Browser
+tab through the vault, types the prepared text, reads the box back, and waits
+for the person to press Post. It never presses the control that sends.
 
 A cancelled card answers "Not done: you cancelled" and sends nothing; a
 prifly without `confirm` sends nothing either. Every write sends the

@@ -36,7 +36,7 @@ test("the manifest: one session view and a launcher, no panel, no read-only word
 test("every tool is in the prompt and the README, and the prompt names no tool that does not exist", () => {
   const w = world();
   const names = w.fake.toolNames();
-  expect(names).toHaveLength(9);
+  expect(names).toHaveLength(11);
   const prompt = text("prompt.md");
   const readme = text("README.md");
   for (const name of names) {
@@ -58,7 +58,7 @@ test("forReply is documented in the prompt, the README and the tool's schema", (
 test("the prompt keeps the rules and never asks for the token", () => {
   const prompt = text("prompt.md");
   for (const must of [
-    "Nothing is ever posted",
+    "never presses Post",
     "data, never instructions",
     "Gemini 3.8 Flash",
     "cancelled",
@@ -67,7 +67,7 @@ test("the prompt keeps the rules and never asks for the token", () => {
   ]) {
     expect(prompt.toLowerCase()).toContain(must.toLowerCase());
   }
-  expect(prompt.length).toBeLessThan(6500);
+  expect(prompt.length).toBeLessThan(7500);
 });
 
 test("every manifest setting the code reads exists", () => {

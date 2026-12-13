@@ -9,10 +9,10 @@
 import type { ConfirmSpec } from "@prifly/extension-api";
 import { z } from "zod";
 import { moveOn } from "./advance";
-import { type ActBody, type Problem, postAct, sayProblem } from "./client";
+import { type ActBody, type Problem, postAct, refusesNewFields, sayProblem } from "./client";
 import { ask, type Env, holdsUnsaved, label, matchesOf, NO_CARD, NOT_DONE, readCard } from "./env";
-import type { QueueCard } from "./schemas";
-import { REPLY_LIMIT } from "./schemas";
+import type { ApiActed, QueueCard } from "./schemas";
+import { REPLY_LIMIT, SKIP_REASON_LIMIT } from "./schemas";
 
 const MatchList = z
   .array(z.coerce.number().int().positive())
@@ -24,10 +24,41 @@ export const SaveArgs = z.object({
   text: z.string().min(1).max(REPLY_LIMIT),
   match: z.coerce.number().int().positive().optional(),
 });
-export const ReviewArgs = z.object({
-  matches: MatchList.optional(),
-  reason: z.string().trim().min(1).max(300).optional(),
+const Reason = z.string().trim().min(1).max(SKIP_REASON_LIMIT);
+
+/** Approve: `reason` is one line on the confirm card and goes nowhere else. */
+export const ReviewArgs = z.object({ matches: MatchList.optional(), reason: Reason.optional() });
+
+const MIXED =
+  "give either matches with one shared reason, or reasons with a reason for each match, not both";
+
+/** Skip: one shared `reason` for `matches`, or `reasons` with a reason per match. */
+export const SkipArgs = ReviewArgs.extend({
+  reasons: z
+    .array(z.object({ match: z.coerce.number().int().positive(), reason: Reason }))
+    .min(1)
+    .max(50)
+    .optional(),
+}).superRefine((a, ctx) => {
+  if (a.reasons === undefined) return;
+  const own = ownReasons(a.reasons);
+  if (a.matches !== undefined || a.reason !== undefined) {
+    ctx.addIssue({ code: "custom", message: MIXED });
+  } else if (own === null) {
+    ctx.addIssue({ code: "custom", message: "a match is given two different reasons" });
+  }
 });
+
+/** A reason for each match, or null when one match has two different ones. */
+function ownReasons(reasons: { match: number; reason: string }[]): Map<number, string> | null {
+  const out = new Map<number, string>();
+  for (const each of reasons) {
+    const had = out.get(each.match);
+    if (had !== undefined && had !== each.reason) return null;
+    out.set(each.match, each.reason);
+  }
+  return out;
+}
 export const PostedArgs = z.object({
   url: z.url({ protocol: /^https?$/ }),
   match: z.coerce.number().int().positive().optional(),
@@ -37,8 +68,18 @@ export const PostedArgs = z.object({
 /** Whether the problem means every later write would fail the same way. */
 const stops = (p: Problem): boolean => ["unreachable", "token", "off", "tooOld"].includes(p.kind);
 
-const NO_ANSWER =
+export const NO_ANSWER =
   "Threadhawk did not answer, so it may have gone through: look in the queue before trying again.";
+
+/** What the person is told when text of theirs sits in the page for a card a session wrote a reply to. */
+export const HELD_NOTE =
+  "The person has unsaved text for this card in the page: it was kept, and the page asks them which to keep.";
+
+/** The reply check's result, as the sentence after a saved reply. */
+export function checkSentence(acted: ApiActed): string {
+  const flag = acted.draft?.flag ?? null;
+  return flag === null ? "The check found nothing." : `The check says: it ${flag}.`;
+}
 
 export async function runSave(env: Env, a: z.infer<typeof SaveArgs>): Promise<string> {
   const [id] = matchesOf(env, a.match) ?? [];
@@ -51,14 +92,11 @@ export async function runSave(env: Env, a: z.infer<typeof SaveArgs>): Promise<st
     return `${NOT_DONE} ${done.unknown ? NO_ANSWER : sayProblem(done.problem)}`;
   }
   env.hawk.wrote(env.session, id, true);
-  const flag = done.acted.draft?.flag ?? null;
-  const check = flag === null ? "The check found nothing." : `The check says: it ${flag}.`;
-  const lines = [`Draft saved. ${check}`, `Thread: ${label(card.value)}, match ${id}.`];
-  if (held) {
-    lines.push(
-      "The person has unsaved text for this card in the page: it was kept, and the page asks them which to keep.",
-    );
-  }
+  const lines = [
+    `Draft saved. ${checkSentence(done.acted)}`,
+    `Thread: ${label(card.value)}, match ${id}.`,
+  ];
+  if (held) lines.push(HELD_NOTE);
   return lines.join("\n");
 }
 
@@ -100,12 +138,17 @@ const MOVES = {
     "They move to Skipped. Back to review brings each one back.",
   ],
   approve: [
-    "It moves to Approved. You still post it yourself.",
-    "They move to Approved. You still post each one yourself.",
+    "It moves to Approved. The person still presses Post.",
+    "They move to Approved. The person still presses Post on each.",
   ],
 } as const;
 
-function reviewSpec(kind: Kind, cards: QueueCard[], reason: string | undefined): ConfirmSpec {
+function reviewSpec(
+  kind: Kind,
+  cards: QueueCard[],
+  common: string | undefined,
+  own: Map<number, string>,
+): ConfirmSpec {
   const n = cards.length;
   const w = WORDS[kind];
   const [first] = cards;
@@ -113,12 +156,16 @@ function reviewSpec(kind: Kind, cards: QueueCard[], reason: string | undefined):
   const ids = `match ${cards.map((c) => c.matchId).join(", ")} (act ${kind})`;
   const lines = cards.map((c) => {
     const note = noteOf(kind, c);
-    return `• ${c.title || "(untitled)"} · ${c.venue}${note === null ? "" : ` (${note})`}`;
+    const why = own.get(c.matchId);
+    return `• ${c.title || "(untitled)"} · ${c.venue}${note === null ? "" : ` (${note})`}${why === undefined ? "" : ` — ${why}`}`;
   });
-  const single = [reason, first === undefined ? null : noteOf(kind, first)].filter(Boolean);
+  const single = [
+    common ?? (first === undefined ? undefined : own.get(first.matchId)),
+    first === undefined ? null : noteOf(kind, first),
+  ].filter(Boolean);
   return {
     title: n === 1 ? w.one : w.many(n),
-    summary: n === 1 ? first?.title || "(untitled)" : (reason ?? `${n} threads`),
+    summary: n === 1 ? first?.title || "(untitled)" : (common ?? `${n} threads`),
     content: (n === 1 ? single : lines).join("\n"),
     details: `${move}\n${ids}`,
   };
@@ -138,10 +185,20 @@ async function readAll(
   return { cards };
 }
 
-export async function runReview(
+export const runApprove = (env: Env, a: z.infer<typeof ReviewArgs>) =>
+  runReview(env, "approve", a, new Map());
+
+export async function runSkip(env: Env, a: z.infer<typeof SkipArgs>): Promise<string> {
+  const own = ownReasons(a.reasons ?? []) ?? new Map<number, string>();
+  const matches = a.reasons === undefined ? a.matches : [...own.keys()];
+  return await runReview(env, "skip", { matches, reason: a.reason }, own);
+}
+
+async function runReview(
   env: Env,
   kind: Kind,
-  a: z.infer<typeof ReviewArgs>,
+  a: { matches?: number[] | undefined; reason?: string | undefined },
+  own: Map<number, string>,
 ): Promise<string> {
   const ids = matchesOf(env, a.matches);
   if (ids === null) return `${NOT_DONE} ${NO_CARD}`;
@@ -152,34 +209,84 @@ export async function runReview(
   const todo = read.cards.filter((c) => c.status !== w.state);
   const said = already.map((c) => `${label(c)} is already ${w.state}`);
   if (todo.length === 0) return `Nothing to do: ${said.join("; ")}.`;
-  const refused = await ask(env, reviewSpec(kind, todo, a.reason), { scope: kind, label: w.scope });
+  const spec = reviewSpec(kind, todo, a.reason, own);
+  const refused = await ask(env, spec, { scope: kind, label: w.scope });
   if (refused !== null) return refused;
-  return await sendAll(env, kind, todo, said);
+  // Only a skip stores a reason; an approve's `reason` is a line on the card.
+  const reasons = new Map<number, string>();
+  for (const c of todo) {
+    const why = own.get(c.matchId) ?? a.reason;
+    if (kind === "skip" && why !== undefined) reasons.set(c.matchId, why);
+  }
+  return await sendAll(env, kind, todo, said, reasons);
 }
 
-type Sent = { done: QueueCard[]; failed: string[]; rest: QueueCard[] };
+type Sent = {
+  done: QueueCard[];
+  failed: string[];
+  rest: QueueCard[];
+  /** Cards whose write got no answer: they may or may not have been done. */
+  unsure: QueueCard[];
+  /** A skip went through only after it was sent again without its reason. */
+  unstored: boolean;
+};
 
-async function sendEach(env: Env, kind: Kind, todo: QueueCard[]): Promise<Sent> {
-  const done: QueueCard[] = [];
-  const failed: string[] = [];
+/** One write; a 400 to a skip carrying a reason is an older Threadhawk, so it is sent again without. */
+async function sendOne(
+  env: Env,
+  kind: Kind,
+  card: QueueCard,
+  reason: string | undefined,
+  older: { seen: boolean },
+) {
+  const body: ActBody = { matchId: card.matchId, action: kind };
+  if (reason !== undefined && !older.seen) body.skipReason = reason;
+  const result = await postAct(env.target, body);
+  if (body.skipReason === undefined || !refusesNewFields(result)) return result;
+  older.seen = true;
+  delete body.skipReason;
+  return await postAct(env.target, body);
+}
+
+async function sendEach(
+  env: Env,
+  kind: Kind,
+  todo: QueueCard[],
+  reasons: Map<number, string>,
+): Promise<Sent> {
+  const sent: Sent = { done: [], failed: [], rest: [], unsure: [], unstored: false };
+  const older = { seen: false };
   for (const card of todo) {
-    const result = await postAct(env.target, { matchId: card.matchId, action: kind });
+    const why = reasons.get(card.matchId);
+    const result = await sendOne(env, kind, card, why, older);
     if (result.ok) {
-      done.push(card);
+      sent.done.push(card);
       env.hawk.wrote(env.session, card.matchId, false);
+      if (why !== undefined && older.seen) sent.unstored = true;
       continue;
     }
-    const why = result.unknown ? NO_ANSWER : sayProblem(result.problem);
-    failed.push(`${label(card)}, match ${card.matchId}: ${why}`);
+    const text = result.unknown ? NO_ANSWER : sayProblem(result.problem);
+    sent.failed.push(`${label(card)}, match ${card.matchId}: ${text}`);
+    if (result.unknown) sent.unsure.push(card);
     // An unreachable server or a refused token would fail every later one the same way.
     if (result.unknown || stops(result.problem)) break;
   }
-  return { done, failed, rest: todo.slice(done.length + failed.length) };
+  sent.rest = todo.slice(sent.done.length + sent.failed.length);
+  return sent;
 }
 
-async function sendAll(env: Env, kind: Kind, todo: QueueCard[], said: string[]): Promise<string> {
+const NOT_STORED =
+  "The reasons were not stored: this Threadhawk cannot store them yet (it needs the next deploy).";
+
+async function sendAll(
+  env: Env,
+  kind: Kind,
+  todo: QueueCard[],
+  said: string[],
+  reasons: Map<number, string>,
+): Promise<string> {
   const w = WORDS[kind];
-  const { done, failed, rest } = await sendEach(env, kind, todo);
+  const { done, failed, rest, unsure, unstored } = await sendEach(env, kind, todo, reasons);
   const names = (cards: QueueCard[]) => cards.map((c) => label(c)).join(", ");
   const out = [
     done.length === todo.length
@@ -190,10 +297,13 @@ async function sendAll(env: Env, kind: Kind, todo: QueueCard[], said: string[]):
   if (failed.length > 0) out.push(`Not ${w.done}: ${failed.join(" | ")}`);
   if (rest.length > 0) out.push(`Not tried (stopped early): ${names(rest)}.`);
   if (said.length > 0) out.push(`Left as they were: ${said.join("; ")}.`);
+  if (unstored) out.push(NOT_STORED);
   if (kind === "skip" && done.length > 0) {
+    const handled = done.map((c) => c.matchId);
     const next = await moveOn(
       env,
-      done.map((c) => c.matchId),
+      handled,
+      unsure.map((c) => c.matchId),
     );
     if (next !== null) out.push(next);
   }

@@ -170,13 +170,30 @@ export async function read<T>(
   return { ok: false, problem: { kind: "server", message, status: answer.status } };
 }
 
+/** What a session saves about a thread; `audience: null` clears it, a key left out keeps it. */
+export type EvaluationIn = {
+  relevance?: number;
+  asks?: string;
+  fit?: string;
+  angle?: string;
+  promoPolicy?: "allowed" | "disclosed" | "forbidden" | "unknown";
+  audience?: string | null;
+  model: string;
+};
+
 export type ActBody = {
   matchId: number;
   action: "save" | "approve" | "skip" | "posted" | "reopen";
   draft?: string;
   postedUrl?: string;
   postedElsewhere?: boolean;
+  skipReason?: string;
+  evaluation?: EvaluationIn;
 };
+
+/** A 400 to a request with the newer fields: an older Threadhawk that checks its input and does not know them. */
+export const refusesNewFields = (r: ActResult): boolean =>
+  !r.ok && r.problem.kind === "refused" && r.problem.status === 400;
 
 export type ActResult =
   | { ok: true; acted: ApiActed }

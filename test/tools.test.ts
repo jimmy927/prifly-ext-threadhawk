@@ -95,7 +95,7 @@ describe("requests", () => {
       json({ threadId: 7, fetchStatus: "ok", fetchReason: null, bodyMd: "Hello **there**" }),
     );
     const { callTool } = fakeApi({ secrets: { apiToken: TOKEN } });
-    expect(await callTool("threadhawk_thread", { threadId: 7 })).toBe(
+    expect(await callTool("threadhawk_thread", { threadId: 7 })).toContain(
       "# Thread 7 (fetch ok)\n\nHello **there**",
     );
     expect(seen[0]?.url).toBe("https://threadhawk.artemisrec.com/api/v1/thread/7");
@@ -170,6 +170,7 @@ describe("cards", () => {
         "**Asks:** Which RTS has good multiplayer?",
         "**Fit:** Live Conquest is a multiplayer RTS.",
         "**Angle:** Share the ranked mode.",
+        "**Evaluated by:** Threadhawk's own reading",
         "**Draft** (llm):",
         "",
         "Try Live Conquest (I work on it).",

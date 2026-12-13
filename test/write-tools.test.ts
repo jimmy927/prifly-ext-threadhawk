@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeCard, TOKEN } from "./fake-server";
-import { cleanUp, pager, show, world } from "./world";
+import { cleanUp, onScreen, pager, show, world } from "./world";
 
 cleanUp();
 
@@ -104,7 +104,7 @@ describe("approve and skip", () => {
       "Two · r/rts (no reply yet: Threadhawk's server writes one with Gemini 3.8 Flash)",
     );
     expect(spec?.content).toContain("Three · r/rts (check: it names it without disclosure)");
-    expect(spec?.details).toContain("You still post each one yourself.");
+    expect(spec?.details).toContain("The person still presses Post on each.");
     expect((spec as { allow?: unknown }).allow).toEqual({
       scope: "approve",
       label: "approving replies",
@@ -364,10 +364,13 @@ describe("moving the page on after posted or skipped", () => {
     );
     expect(other.srv.seen.some((x) => x.path.startsWith("queue?"))).toBe(false);
 
+    // The page reported card 1 and then went away: only the liveness check stops the move.
     const away = world(cards());
+    await away.fake.page(S, "screen", { body: onScreen(1, 11) });
     expect(await away.fake.callTool("threadhawk_posted", POSTED, S)).not.toContain(
       "Next on screen",
     );
+    expect(away.srv.seen.some((x) => x.path.startsWith("queue?"))).toBe(false);
 
     const typing = world(cards());
     await show(typing, S, 1, 11, { dirty: true, unsaved: [1] });

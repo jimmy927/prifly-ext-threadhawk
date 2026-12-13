@@ -20,7 +20,7 @@ function day(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString().slice(0, 10);
 }
 
-function windowNote(card: QueueCard, now: number): string | null {
+export function windowNote(card: QueueCard, now: number): string | null {
   if (card.closedReason !== null) return `closed (${card.closedReason})`;
   if (card.replyableUntil === null) return null;
   const days = Math.ceil((card.replyableUntil - now) / DAY_MS);
@@ -71,10 +71,47 @@ function labelled(pairs: [string, string | null][]): string[] {
   return pairs.flatMap(([label, value]) => (value === null ? [] : [`${label}${value}`]));
 }
 
+/** Who saved the evaluation: the session's model, or (null, absent on an older server) Threadhawk itself. */
+export function evaluator(card: Pick<QueueCard, "evaluatedBy" | "evaluatedModel">): string {
+  const by = card.evaluatedBy ?? null;
+  const model = card.evaluatedModel ?? null;
+  if (by === null && model === null) return "Threadhawk's own reading";
+  return [by, model === null ? null : by === null ? model : `(${model})`].filter(Boolean).join(" ");
+}
+
+const isEvaluated = (card: QueueCard): boolean =>
+  [card.relevance, card.asks, card.fit, card.angle].some((each) => each !== null);
+
+/**
+ * What a session needs from a card to judge or evaluate it: relevance, audience, who evaluated, why it
+ * was skipped, the thread's address, the article it links to and where the reply was posted. A part that
+ * is empty prints nothing.
+ */
+export function cardFacts(card: QueueCard): string[] {
+  return [
+    ...labelled([
+      ["**Relevance:** ", card.relevance === null ? null : String(card.relevance)],
+      ["**Audience:** ", card.audience],
+      ["**Evaluated by:** ", isEvaluated(card) ? evaluator(card) : null],
+      ["**Skipped:** ", card.skipReason],
+      ["**Thread:** ", card.url || null],
+      ["**Links to:** ", card.linkUrl],
+      ["**Posted:** ", card.postedUrl],
+    ]),
+  ];
+}
+
 export function formatCard(card: QueueCard, n: number, now: number): string {
+  const ids = [
+    `match ${card.matchId}`,
+    `thread ${card.threadId}`,
+    `status ${card.status}`,
+    card.relevance === null ? null : `relevance ${card.relevance}`,
+    `priority ${card.priority.score.toFixed(1)}`,
+  ];
   return [
     `## ${n}. ${card.title || "(untitled)"}`,
-    `match ${card.matchId} · thread ${card.threadId} · status ${card.status} · relevance ${card.relevance ?? "–"} · priority ${card.priority.score.toFixed(1)}`,
+    ids.filter((each) => each !== null).join(" · "),
     facts(card, now),
     card.url,
     ...labelled([
@@ -82,6 +119,7 @@ export function formatCard(card: QueueCard, n: number, now: number): string {
       ["**Asks:** ", card.asks],
       ["**Fit:** ", card.fit],
       ["**Angle:** ", card.angle],
+      ["**Evaluated by:** ", isEvaluated(card) ? evaluator(card) : null],
       ["**Skipped:** ", card.skipReason],
     ]),
     ...draftLines(card),
@@ -126,7 +164,9 @@ export function formatThread(t: ApiThread): string {
 export function formatFacts(p: ApiProductFacts): string {
   const list = (items: { title: string; body: string }[]) =>
     items.length === 0 ? ["(none)"] : items.map((f) => `- **${f.title}** ${f.body}`.trim());
-  const audiences = p.audiences.map((a) => `- ${a.name}: ${a.description}`.trim());
+  const audiences = p.audiences.map((a) =>
+    `- \`${a.key}\`${a.status === undefined ? "" : ` (${a.status})`} ${a.name}: ${a.description}`.trim(),
+  );
   return [
     `# ${p.name} (${p.id})`,
     p.url,
@@ -140,6 +180,8 @@ export function formatFacts(p: ApiProductFacts): string {
     ...list(p.doesNot),
     "",
     `## Disclosure\n${p.disclosure || "(none stated)"}`,
-    ...(audiences.length === 0 ? [] : ["", "## Audiences", ...audiences]),
+    ...(audiences.length === 0
+      ? []
+      : ["", "## Audiences (keys for threadhawk_evaluate)", ...audiences]),
   ].join("\n");
 }

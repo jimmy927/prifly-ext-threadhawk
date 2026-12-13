@@ -1,7 +1,7 @@
 {
   "id": "threadhawk",
   "name": "Threadhawk",
-  "description": "Threadhawk's review queue beside the chat, and tools to work it from any session: read the queue, products and threads, save and revise replies, approve, skip and mark threads posted. Nothing is ever posted to a forum by software; you post by hand and give the address.",
+  "description": "Threadhawk's review queue beside the chat, and tools to work it from any session: read the queue, products and threads, save evaluations and replies, approve, skip, prepare an approved reply and record it as posted. Software never presses Post: you do, and give the address.",
   "version": "0.2.0",
   "main": "index.ts",
   "prompt": "prompt.md",

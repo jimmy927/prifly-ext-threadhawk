@@ -21,7 +21,7 @@ export const MATCH_STATUSES = [
 ] as const;
 export const QUEUE_SORTS = ["priority", "relevance", "recent"] as const;
 
-const PROMO_POLICIES = ["allowed", "disclosed", "forbidden", "unknown"] as const;
+export const PROMO_POLICIES = ["allowed", "disclosed", "forbidden", "unknown"] as const;
 export type PromoPolicy = (typeof PROMO_POLICIES)[number];
 
 /** A policy word, any word this build does not know read as "unknown". */
@@ -69,6 +69,9 @@ export const QueueCard = z.object({
   replyableUntil: Instant.nullable(),
   closedReason: OpenValue.nullable(),
   skipReason: z.string().nullable(),
+  /** Who saved the evaluation and with which model; null or absent is Threadhawk's own reading (an older server leaves them out). */
+  evaluatedBy: z.string().nullable().optional(),
+  evaluatedModel: z.string().nullable().optional(),
   postedUrl: z.string().nullable(),
   draft: z.string().nullable(),
   draftOrigin: OpenValue.nullable(),
@@ -117,9 +120,30 @@ export const ApiProductFacts = z.object({
   does: z.array(Fact),
   doesNot: z.array(Fact),
   disclosure: z.string(),
-  audiences: z.array(z.object({ key: z.string(), name: z.string(), description: z.string() })),
+  audiences: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      description: z.string(),
+      status: z.string().optional(),
+    }),
+  ),
 });
 export type ApiProductFacts = z.infer<typeof ApiProductFacts>;
+
+/** The evaluation a write answers with; every part is optional (an older server has none). */
+export const ApiEvaluation = z.object({
+  relevance: z.number().nullish(),
+  asks: z.string().nullish(),
+  fit: z.string().nullish(),
+  angle: z.string().nullish(),
+  promoPolicy: PromoPolicyRead.nullish(),
+  audience: z.string().nullish(),
+  by: z.string().nullish(),
+  model: z.string().nullish(),
+  at: z.number().nullish(),
+});
+export type ApiEvaluation = z.infer<typeof ApiEvaluation>;
 
 /** POST /act: the newest reply after the action, with the reply check's result. */
 export const ApiActed = z.object({
@@ -128,6 +152,8 @@ export const ApiActed = z.object({
   draft: z
     .object({ body: z.string(), flag: z.string().nullable(), origin: z.string(), at: z.number() })
     .nullable(),
+  /** Only a Threadhawk that stores evaluations answers with it. */
+  evaluation: ApiEvaluation.nullish(),
 });
 export type ApiActed = z.infer<typeof ApiActed>;
 
@@ -141,3 +167,5 @@ export type ApiPage = z.infer<typeof ApiPage>;
 
 export const REVIEW_ACTIONS = ["save", "approve", "skip", "posted", "reopen"] as const;
 export const REPLY_LIMIT = 40_000;
+export const EVALUATION_TEXT_LIMIT = 2_000;
+export const SKIP_REASON_LIMIT = 300;

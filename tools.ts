@@ -3,7 +3,7 @@
  * the queue (`threadhawk_products`, `_queue`, `_thread`), `threadhawk_open` and
  * `_product` show it and read a product's approved facts, and four write
  * through Threadhawk's `/act`: `_save_draft`, `_approve`, `_skip`, `_posted`.
- * Nothing posts to a forum: the person posts by hand and pastes the address.
+ * Software never presses Post: the person does, and `_posted` records the address.
  */
 
 import type { ExtensionTool, ExtensionToolContext } from "@prifly/extension-api";
@@ -13,9 +13,27 @@ import { readTarget } from "./credentials";
 import type { Env } from "./env";
 import { formatProducts, formatQueue } from "./format";
 import type { Hawk } from "./hawk";
-import { MATCH_STATUSES, QUEUE_SORTS, REPLY_LIMIT } from "./schemas";
+import {
+  EVALUATION_TEXT_LIMIT,
+  MATCH_STATUSES,
+  PROMO_POLICIES,
+  QUEUE_SORTS,
+  REPLY_LIMIT,
+  SKIP_REASON_LIMIT,
+} from "./schemas";
+import { EvaluateArgs, runEvaluate } from "./tools-evaluate";
+import { PrepareArgs, runPrepare } from "./tools-post";
 import { OpenArgs, ProductArgs, runOpen, runProduct, runThread, ThreadArgs } from "./tools-view";
-import { PostedArgs, ReviewArgs, runPosted, runReview, runSave, SaveArgs } from "./tools-write";
+import {
+  PostedArgs,
+  ReviewArgs,
+  runApprove,
+  runPosted,
+  runSave,
+  runSkip,
+  SaveArgs,
+  SkipArgs,
+} from "./tools-write";
 
 type Spec<A> = {
   name: string;
@@ -46,7 +64,7 @@ const productsSpec: Spec<object> = {
 const queueSpec: Spec<z.infer<typeof QueueArgs>> = {
   name: "threadhawk_queue",
   description:
-    "Read one tab of a product's review queue, the cards the dashboard's Review tab shows: thread title, match and thread ids, venue, dates, reply window, promo policy, priority, what the poster asks, the fit, the suggested angle and the draft reply. Read-only.",
+    "Read one tab of a product's queue, the cards the dashboard shows: thread title, match and thread ids, venue, dates, reply window, promo policy, relevance, audience, who evaluated it, priority, what the poster asks, the fit, the suggested angle, the draft reply, why it was skipped and where it was posted. Read-only.",
   inputSchema: {
     type: "object",
     properties: {
@@ -57,7 +75,8 @@ const queueSpec: Spec<z.infer<typeof QueueArgs>> = {
       status: {
         type: "string",
         enum: [...MATCH_STATUSES],
-        description: "Which tab; review (the default) is 'To review'.",
+        description:
+          "Which tab; review (the default) is 'To review'; draft is the threads waiting to be read (not yet evaluated); also approved, posted, skipped, parked, judge, rejected.",
       },
       sort: {
         type: "string",
@@ -161,34 +180,108 @@ const saveSpec: Spec<z.infer<typeof SaveArgs>> = {
   run: runSave,
 };
 
-const reviewProps = {
-  matches: {
-    type: "array",
-    items: { type: "number" },
-    description: "Match ids, 1 to 50; left out, the card on screen.",
-  },
-  reason: {
-    type: "string",
-    description: "One line for the confirm card, e.g. what the threads have in common.",
-  },
+const matchesProp = {
+  type: "array",
+  items: { type: "number" },
+  description: "Match ids, 1 to 50; left out, the card on screen.",
 };
 
 const approveSpec: Spec<z.infer<typeof ReviewArgs>> = {
   name: "threadhawk_approve",
   description:
-    "Approve one or several threads (the person confirms on one card naming each). Approving a thread without a reply makes Threadhawk's server write one with Gemini 3.8 Flash. You still do not post anything: the person posts by hand.",
-  inputSchema: { type: "object", properties: reviewProps, additionalProperties: false },
+    "Approve one or several threads (the person confirms on one card naming each). Approving a thread without a reply makes Threadhawk's server write one with Gemini 3.8 Flash. Approving posts nothing: the person presses Post.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      matches: matchesProp,
+      reason: {
+        type: "string",
+        description: "One line for the confirm card only; it is not stored.",
+      },
+    },
+    additionalProperties: false,
+  },
   args: ReviewArgs,
-  run: (env, a) => runReview(env, "approve", a),
+  run: runApprove,
 };
 
-const skipSpec: Spec<z.infer<typeof ReviewArgs>> = {
+const skipSpec: Spec<z.infer<typeof SkipArgs>> = {
   name: "threadhawk_skip",
+  description: `Skip one or several threads (the person confirms on one card naming each, with its reason). The reason is stored with the thread. Give one shared reason with matches, or reasons with a reason for each match, not both; no reason is fine. Back to review in the page brings a thread back.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      matches: matchesProp,
+      reason: {
+        type: "string",
+        description: `One reason for every match, at most ${SKIP_REASON_LIMIT} characters.`,
+      },
+      reasons: {
+        type: "array",
+        description: "A reason for each match: use instead of matches and reason.",
+        items: {
+          type: "object",
+          properties: { match: { type: "number" }, reason: { type: "string" } },
+          required: ["match", "reason"],
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  args: SkipArgs,
+  run: runSkip,
+};
+
+const evaluateSpec: Spec<z.infer<typeof EvaluateArgs>> = {
+  name: "threadhawk_evaluate",
+  description: `Save your own evaluation of a thread: relevance, what the poster asks, the fit, the angle, the promo policy and the audience, with a reply suggestion in the same call when it is worth answering. Use it after you read the whole thread and the product's facts, never from the card alone. Give at least one evaluation field and your own model id. A thread that waits to be read moves to review once asks, fit and angle are set. Left-out fields keep their value. No confirm card; nothing is posted.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      match: { type: "number", description: "The match id; left out, the card on screen." },
+      relevance: { type: "number", description: "0 to 100: how worth answering." },
+      asks: {
+        type: "string",
+        description: `What the poster asks, at most ${EVALUATION_TEXT_LIMIT} characters.`,
+      },
+      fit: { type: "string", description: "How the product fits the thread." },
+      angle: { type: "string", description: "The angle a reply should take." },
+      promoPolicy: {
+        type: "string",
+        enum: [...PROMO_POLICIES],
+        description: "The venue's promo policy as the thread shows it.",
+      },
+      audience: {
+        type: ["string", "null"],
+        description: "An audience key from threadhawk_product; null clears it.",
+      },
+      model: { type: "string", description: "Your own model id, e.g. claude-opus-5-5." },
+      reply: {
+        type: "string",
+        description: `A suggested reply, at most ${REPLY_LIMIT} characters, saved as the draft.`,
+      },
+    },
+    required: ["model"],
+    additionalProperties: false,
+  },
+  args: EvaluateArgs,
+  run: runEvaluate,
+};
+
+const prepareSpec: Spec<z.infer<typeof PrepareArgs>> = {
+  name: "threadhawk_prepare_post",
   description:
-    "Skip one or several threads (the person confirms on one card naming each). Back to review in the page brings one back.",
-  inputSchema: { type: "object", properties: reviewProps, additionalProperties: false },
-  args: ReviewArgs,
-  run: (env, a) => runReview(env, "skip", a),
+    "Read an approved thread fresh from Threadhawk and return what is needed to post its reply by hand in prifly's Browser tab: the thread address, the article link if any, the venue, the promo policy, the reply window, the check flag and the exact reply text between BEGIN and END marks. Refuses, in one sentence, when the thread is already posted, not approved, has no reply, is closed, or the person has unsaved text on it. Read-only: it opens nothing and posts nothing; the person presses Post.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      match: { type: "number", description: "The match id; left out, the card on screen." },
+    },
+    additionalProperties: false,
+  },
+  args: PrepareArgs,
+  run: runPrepare,
 };
 
 const postedSpec: Spec<z.infer<typeof PostedArgs>> = {
@@ -216,8 +309,10 @@ const ALL = [
   openSpec,
   productSpec,
   saveSpec,
+  evaluateSpec,
   approveSpec,
   skipSpec,
+  prepareSpec,
   postedSpec,
 ] as unknown as Spec<unknown>[];
 function makeTool<A>(hawk: Hawk, spec: Spec<A>): ExtensionTool {
@@ -231,7 +326,9 @@ function makeTool<A>(hawk: Hawk, spec: Spec<A>): ExtensionTool {
       const parsed = spec.args.safeParse(args);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
-        const where = issue === undefined ? "" : `${issue.path.join(".")}: ${issue.message}`;
+        const path = issue?.path.join(".") ?? "";
+        const where =
+          issue === undefined ? "" : `${path === "" ? "" : `${path}: `}${issue.message}`;
         throw new Error(`${spec.name}: bad arguments (${where}).`);
       }
       const found = await readTarget(api);

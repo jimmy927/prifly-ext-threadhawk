@@ -20,6 +20,14 @@ export type Card = Record<string, unknown> & {
   draftOrigin: string | null;
   draftFlag: string | null;
   postedUrl: string | null;
+  venuePolicy: string;
+  skipReason: string | null;
+  relevance: number | null;
+  asks: string | null;
+  fit: string | null;
+  angle: string | null;
+  promoPolicy: string | null;
+  audience: string | null;
 };
 
 export function makeCard(over: Record<string, unknown> = {}): Card {
@@ -76,6 +84,10 @@ export type Fake = {
   acts: () => Seen[];
   /** Plays a Threadhawk that only reads (no /match, /product, /page, /act, no counts). */
   old: boolean;
+  /** Plays a Threadhawk with /act but from before evaluations: 400 to a request with the new fields. */
+  refusesNew: boolean;
+  /** Plays one that takes the request, ignores the new fields and answers without `evaluation`. */
+  ignoresNew: boolean;
   down: boolean;
   intercept: Intercept | null;
   /** The page bundle served at /page. */
@@ -93,6 +105,8 @@ export function fakeServer(cards: Card[] = [makeCard()]): Fake {
     seen: [],
     acts: () => state.seen.filter((s) => s.method === "POST" && s.path === "act"),
     old: false,
+    refusesNew: false,
+    ignoresNew: false,
     down: false,
     intercept: null,
     page: { version: "v1", js: "window.ThreadhawkPage={mount(){return{unmount(){}}}}", css: "" },
@@ -190,23 +204,90 @@ function newRoutes(state: Fake, route: string): Response {
       does: [{ id: 1, title: "Ranked mode", body: "Ladder with seasons." }],
       doesNot: [{ id: 2, title: "Mobile app", body: "No native app." }],
       disclosure: "I work on it.",
-      audiences: [{ key: "devs", name: "Indie devs", description: "Make games" }],
+      audiences: [
+        { key: "devs", name: "Indie devs", description: "Make games", status: "active" },
+        { key: "founders", name: "Founders", description: "Run studios" },
+      ],
     });
   }
   return problem("not found", 404);
 }
 
-type ActIn = { matchId: number; action: string; draft?: string; postedUrl?: string };
+type EvalIn = {
+  relevance?: number;
+  asks?: string;
+  fit?: string;
+  angle?: string;
+  promoPolicy?: string;
+  audience?: string | null;
+  model?: string;
+};
+type ActIn = {
+  matchId: number;
+  action: string;
+  draft?: string;
+  postedUrl?: string;
+  skipReason?: string;
+  evaluation?: EvalIn;
+};
 
 const FLAG = "names Live Conquest without saying the author made it";
+const AUDIENCES = ["devs", "founders"];
+const WAITING = ["draft", "judge"];
 
-/** Applies one action to a card; a Response only for a refusal. */
-function apply(card: Card, b: ActIn): Response | null {
+/** The refusal the contract names for an evaluation, before anything is changed. */
+function refuseEvaluation(card: Card, e: EvalIn, action: string): Response | null {
+  if (e.audience !== undefined && e.audience !== null && !AUDIENCES.includes(e.audience)) {
+    return problem(`no audience "${e.audience}": the keys are ${AUDIENCES.join(", ")}.`, 422);
+  }
+  if (
+    card.venuePolicy === "forbidden" &&
+    e.promoPolicy !== undefined &&
+    e.promoPolicy !== "forbidden"
+  ) {
+    return problem("this venue forbids promotion: its policy cannot be loosened.", 422);
+  }
+  const need = ["asks", "fit", "angle"].filter(
+    (k) => (e[k as "asks"] ?? card[k]) === undefined || (e[k as "asks"] ?? card[k]) === null,
+  );
+  if (action === "save" && WAITING.includes(card.status) && need.length > 0) {
+    return problem(`a thread that goes to review needs ${need.join(", ")}.`, 422);
+  }
+  return null;
+}
+
+function applyEvaluation(card: Card, e: EvalIn, action: string): void {
+  const set = card as Record<string, unknown>;
+  for (const k of ["relevance", "asks", "fit", "angle", "promoPolicy", "audience"] as const) {
+    if (e[k] !== undefined) set[k] = e[k];
+  }
+  card["evaluatedBy"] = "session";
+  card["evaluatedModel"] = e.model ?? null;
+  if (action === "save" && WAITING.includes(card.status)) card.status = "review";
+}
+
+/** Applies one action to a card, all or nothing; a Response only for a refusal. */
+function apply(card: Card, b: ActIn, state: Fake): Response | null {
+  const e = state.ignoresNew ? undefined : b.evaluation;
+  if (e !== undefined) {
+    const refused = refuseEvaluation(card, e, b.action);
+    if (refused !== null) return refused;
+  }
+  const done = applyAction(card, b);
+  if (done !== null) return done;
+  if (e !== undefined) applyEvaluation(card, e, b.action);
+  if (b.action === "skip" && !state.ignoresNew) card.skipReason = b.skipReason ?? null;
+  return null;
+}
+
+function applyAction(card: Card, b: ActIn): Response | null {
   switch (b.action) {
     case "save":
-      card.draft = b.draft ?? null;
-      card.draftOrigin = "edited";
-      card.draftFlag = (b.draft ?? "").includes("FLAG") ? FLAG : null;
+      if (b.draft !== undefined) {
+        card.draft = b.draft;
+        card.draftOrigin = "edited";
+        card.draftFlag = b.draft.includes("FLAG") ? FLAG : null;
+      }
       return null;
     case "approve":
       card.status = "approved";
@@ -235,13 +316,30 @@ function act(state: Fake, body: unknown, route: string): Response {
   if (route !== "act") return problem("not found", 404);
   if (state.old) return problem("this route only reads: use GET", 405);
   const b = body as ActIn;
+  if (state.refusesNew && (b.evaluation !== undefined || b.skipReason !== undefined)) {
+    return problem("unknown field in the request", 400);
+  }
   const card = state.cards.get(b.matchId);
   if (card === undefined) return problem(`no match ${b.matchId}`, 404);
-  const refused = apply(card, b);
+  const refused = apply(card, b, state);
   if (refused !== null) return refused;
   const draft =
     card.draft === null
       ? null
       : { body: card.draft, flag: card.draftFlag, origin: "edited", at: NOW };
-  return json({ matchId: b.matchId, status: card.status, draft });
+  const out: Record<string, unknown> = { matchId: b.matchId, status: card.status, draft };
+  if (!state.ignoresNew && !state.refusesNew) {
+    out["evaluation"] = {
+      relevance: card.relevance,
+      asks: card.asks,
+      fit: card.fit,
+      angle: card.angle,
+      promoPolicy: card.promoPolicy ?? card.venuePolicy,
+      audience: card.audience,
+      by: card["evaluatedBy"] ?? "threadhawk",
+      model: card["evaluatedModel"] ?? null,
+      at: NOW,
+    };
+  }
+  return json(out);
 }

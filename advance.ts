@@ -11,7 +11,11 @@ import { type Env, holdsUnsaved, screenOf } from "./env";
 import { ApiQueue } from "./schemas";
 
 /** The sentence to add to the answer, or null when nothing was moved. */
-export async function moveOn(env: Env, handled: number[]): Promise<string | null> {
+export async function moveOn(
+  env: Env,
+  handled: number[],
+  unsure: number[] = [],
+): Promise<string | null> {
   const screen = screenOf(env);
   if (!env.hawk.orders.alive(env.session) || screen === null) return null;
   const shown = screen.matchId;
@@ -25,11 +29,13 @@ export async function moveOn(env: Env, handled: number[]): Promise<string | null
   });
   const queue = await read(env.target, path, ApiQueue);
   if (!queue.ok) return null;
-  const next = queue.data.cards.find((card) => !handled.includes(card.matchId));
+  const left = queue.data.cards.filter((card) => !handled.includes(card.matchId));
+  // A thread whose write got no answer may or may not have moved: it is never named as next.
+  const next = left.find((card) => !unsure.includes(card.matchId));
   if (next === undefined) {
-    return screen.venue === null
-      ? "Nothing is left to review."
-      : `Nothing is left to review in ${screen.venue}.`;
+    if (left.length > 0) return null;
+    const name = queue.data.venues.find((v) => v.id === screen.venue)?.name ?? screen.venue;
+    return name === null ? "Nothing is left to review." : `Nothing is left to review in ${name}.`;
   }
   env.hawk.orders.push(env.session, {
     kind: "open",
