@@ -3,19 +3,22 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "A prifly extension: Threadhawk's review queue from any session — products, the queue's cards with their draft replies, a thread's text. Read-only.",
+  "description": "A prifly extension: Threadhawk's review queue beside the chat, and tools to read it, write replies, approve, skip and mark threads posted.",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "biome check ."
+    "check": "biome check .",
+    "build:panel": "bun scripts/build-panel.ts",
+    "dev-host": "bun scripts/dev-host.ts"
   },
   "dependencies": {
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",
-    "@prifly/extension-api": "github:jimmy927/prifly-extension-api#v0.18.1",
+    "@prifly/extension-api": "github:jimmy927/prifly-extension-api#v0.19.0",
     "@types/bun": "^1.1.14",
     "typescript": "^7.0.2"
-  }
+  },
+  "version": "0.2.0"
 }

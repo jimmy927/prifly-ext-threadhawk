@@ -1,0 +1,98 @@
+/* The shell's own css: its states and bars. Threadhawk's page brings its own. */
+:root {
+  --bg: #fafafa;
+  --fg: #1c1c22;
+  --muted: #5d5d6b;
+  --card: #ffffff;
+  --border: #d9d9e0;
+  --accent: #3b3a8f;
+  --accent-fg: #ffffff;
+  --bar: #fff4d6;
+  --bar-fg: #4a3b00;
+  color-scheme: light;
+}
+:root.dark {
+  --bg: #17171c;
+  --fg: #ececf1;
+  --muted: #a3a3b2;
+  --card: #1f1f27;
+  --border: #34343f;
+  --accent: #8f8ef0;
+  --accent-fg: #14141a;
+  --bar: #3a3220;
+  --bar-fg: #f3e3b0;
+  color-scheme: dark;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px / 1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+#page {
+  min-height: 100vh;
+}
+.note {
+  margin: 16px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: left;
+  max-width: 560px;
+}
+.note h1 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.note p {
+  margin: 0;
+  color: var(--fg);
+}
+.note button,
+.bar button {
+  margin-top: 12px;
+  padding: 5px 12px;
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.note button:hover,
+.bar button:hover {
+  background: var(--border);
+}
+.loading {
+  margin: 16px;
+  color: var(--muted);
+}
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 16px;
+  font-size: 12.5px;
+  text-align: left;
+  background: var(--bar);
+  color: var(--bar-fg);
+  border-bottom: 1px solid var(--border);
+}
+.bar button {
+  margin: 0;
+  padding: 2px 10px;
+  color: var(--bar-fg);
+  border-color: currentColor;
+}
+@media (max-width: 460px) {
+  .note {
+    margin: 10px;
+  }
+}

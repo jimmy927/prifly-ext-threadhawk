@@ -1,33 +1,104 @@
 /**
- * A fake of prifly's `api` with only what this extension uses: settings,
- * secrets, the vault and the tool registry. Cast to `ExtensionApi` once, here.
+ * A fake of prifly's `api` with what this extension uses: settings, secrets,
+ * the vault, the tool registry, state, confirm cards, the status bar, session
+ * views and the click calls. `activate` is the real one, so every test runs
+ * the extension as prifly would. Cast to `ExtensionApi` once, here.
  */
 
-import type { ExtensionApi, ExtensionTool, ExtensionToolContext } from "@prifly/extension-api";
-import { threadhawkTools } from "../tools";
+import type {
+  ConfirmSpec,
+  Decoration,
+  ExtensionApi,
+  ExtensionSession,
+  ExtensionTool,
+  ExtensionToolContext,
+  PanelRequest,
+} from "@prifly/extension-api";
+import { startup } from "../hawk";
+import { activate, panel } from "../index";
+
+export type Shown = { bySession: Record<string, Decoration[]>; statusBar: Decoration[] };
+
+export type FakeOptions = {
+  settings?: Record<string, unknown>;
+  secrets?: Record<string, string>;
+  /** The token of the vault entry `threadhawk-api`; null is no entry. */
+  vault?: string | null;
+  /** Features beyond the first version; default is everything this extension uses. */
+  features?: string[];
+  /** The documents of `api.state`, to share between two fakes (an extension restart). */
+  documents?: Map<string, unknown>;
+  /** Answers of `api.confirm`: true yes, false cancel; default yes. */
+  confirm?: boolean | ((spec: ConfirmSpec) => boolean | Promise<boolean>);
+  sessions?: ExtensionSession[];
+  /** Folders `startSession` accepts; any other rejects as prifly does. */
+  folders?: string[];
+  /** Draw the status chip at once, as activate does after a moment. */
+  chipAtStart?: boolean;
+};
+
+export const ALL_FEATURES = [
+  "secrets",
+  "setting-secret",
+  "settings",
+  "state",
+  "confirm",
+  "confirm-allow",
+  "session-views",
+  "status-click",
+  "open-session",
+  "start-session-plain",
+];
 
 export type FakeApi = {
   api: ExtensionApi;
-  callTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+  callTool: (name: string, args: Record<string, unknown>, session?: string) => Promise<string>;
+  toolNames: () => string[];
   secrets: Map<string, string>;
+  documents: Map<string, unknown>;
   vaultReads: string[];
+  /** Every log line, with its fields, as one string (to assert nothing secret is in it). */
   logs: string[];
+  confirms: ConfirmSpec[];
+  shown: Shown[];
+  viewShown: { sessionId: string; viewId: string; params: Record<string, string> }[];
+  openedSessions: string[];
+  startedSessions: { prompt: string; cwd: string; title?: string | undefined }[];
+  sessions: ExtensionSession[];
+  /** Calls the module's `panel` export as a session's page would. */
+  page: (
+    session: string,
+    path: string,
+    init?: { query?: Record<string, string>; body?: unknown },
+  ) => Promise<unknown>;
+  stop: () => void;
 };
 
-export function fakeApi(
-  options: {
-    settings?: Record<string, unknown>;
-    secrets?: Record<string, string>;
-    /** The token of the vault entry `threadhawk-api`; null is no entry. */
-    vault?: string | null;
-  } = {},
-): FakeApi {
+export function session(id: string, cwd = "/home/x/proj", archived = false): ExtensionSession {
+  return {
+    id,
+    title: id,
+    cwd,
+    state: "idle",
+    ...(archived ? { archived } : {}),
+  } as ExtensionSession;
+}
+
+export function fakeApi(options: FakeOptions = {}): FakeApi {
   let tools: ExtensionTool[] = [];
   const secrets = new Map(Object.entries(options.secrets ?? {}));
+  const documents = options.documents ?? new Map<string, unknown>();
   const vaultReads: string[] = [];
   const logs: string[] = [];
+  const confirms: ConfirmSpec[] = [];
+  const shown: Shown[] = [];
+  const viewShown: FakeApi["viewShown"] = [];
+  const openedSessions: string[] = [];
+  const startedSessions: FakeApi["startedSessions"] = [];
+  const sessions = options.sessions ?? [];
+  const features = options.features ?? ALL_FEATURES;
   const api = {
-    features: ["secrets", "setting-secret", "settings"],
+    features,
     settings: options.settings ?? {},
     secrets: {
       get: async (key: string) => secrets.get(key) ?? null,
@@ -48,16 +119,89 @@ export function fakeApi(
         tools = given;
       },
     },
-    log: (event: string) => void logs.push(event),
-  } as unknown as ExtensionApi;
-  api.tools?.register(threadhawkTools(() => api));
-  const callTool: FakeApi["callTool"] = (name, args) => {
+    log: (event: string, fields?: Record<string, unknown>) =>
+      void logs.push(`${event} ${JSON.stringify(fields ?? {})}`),
+    show: (bySession: Record<string, Decoration[]>, statusBar: Decoration[]) =>
+      void shown.push({ bySession, statusBar }),
+    onSettings: () => undefined,
+    sessions: () => sessions,
+    session: (id: string) => sessions.find((each) => each.id === id) ?? null,
+    folder: "/x",
+    paths: [],
+  } as Record<string, unknown>;
+  if (features.includes("state")) {
+    api["state"] = {
+      get: async (name: string) => structuredClone(documents.get(name)),
+      set: async (name: string, value: unknown) => void documents.set(name, structuredClone(value)),
+      update: async (name: string, fn: (current: unknown) => unknown) => {
+        const next = await fn(structuredClone(documents.get(name)));
+        documents.set(name, structuredClone(next));
+        return next;
+      },
+      delete: async (name: string) => documents.delete(name),
+      list: async () => [...documents.keys()],
+    };
+  }
+  if (features.includes("confirm")) {
+    api["confirm"] = async (spec: ConfirmSpec) => {
+      confirms.push(spec);
+      const answer = options.confirm ?? true;
+      return typeof answer === "function" ? answer(spec) : answer;
+    };
+  }
+  if (features.includes("session-views")) {
+    api["showSessionView"] = (sessionId: string, viewId: string, params: Record<string, string>) =>
+      void viewShown.push({ sessionId, viewId, params });
+  }
+  if (features.includes("open-session"))
+    api["openSession"] = (id: string) => void openedSessions.push(id);
+  if (features.includes("start-session-plain")) {
+    api["startSession"] = async (spec: { prompt: string; cwd: string; title?: string }) => {
+      if (options.folders !== undefined && !options.folders.includes(spec.cwd)) {
+        throw new Error(`prifly has not seen ${spec.cwd}`);
+      }
+      startedSessions.push(spec);
+      const id = `started-${startedSessions.length}`;
+      sessions.push(session(id, spec.cwd));
+      return { sessionId: id };
+    };
+  }
+  const typed = api as unknown as ExtensionApi;
+  startup.ms = options.chipAtStart === true ? 0 : -1;
+  const stop = activate(typed);
+  const callTool: FakeApi["callTool"] = (name, args, sessionId = "fake-session") => {
     const tool = tools.find((each) => each.name === name);
     if (tool === undefined) throw new Error(`No tool ${name} registered`);
-    const ctx = { session: "fake-session", signal: new AbortController().signal };
+    const ctx = { session: sessionId, signal: new AbortController().signal };
     return tool.call(args, ctx as unknown as ExtensionToolContext);
   };
-  return { api, callTool, secrets, vaultReads, logs };
+  const page: FakeApi["page"] = (sessionId, path, init = {}) => {
+    const request: PanelRequest = {
+      path,
+      query: init.query ?? {},
+      body: init.body ?? null,
+      sessionId,
+      params: {},
+    };
+    return Promise.resolve(panel("queue", request));
+  };
+  return {
+    api: typed,
+    callTool,
+    toolNames: () => tools.map((each) => each.name),
+    secrets,
+    documents,
+    vaultReads,
+    logs,
+    confirms,
+    shown,
+    viewShown,
+    openedSessions,
+    startedSessions,
+    sessions,
+    page,
+    stop,
+  };
 }
 
 export type Seen = { url: string; authorization: string | null };

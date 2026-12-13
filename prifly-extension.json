@@ -1,10 +1,26 @@
 {
   "id": "threadhawk",
   "name": "Threadhawk",
-  "description": "Threadhawk's review queue from any session: the products it watches, the threads waiting for review with their draft replies, and a thread's whole text. Read-only: nothing is approved, skipped or posted.",
-  "version": "0.1.0",
+  "description": "Threadhawk's review queue beside the chat, and tools to work it from any session: read the queue, products and threads, save and revise replies, approve, skip and mark threads posted. Nothing is ever posted to a forum by software; you post by hand and give the address.",
+  "version": "0.2.0",
   "main": "index.ts",
   "prompt": "prompt.md",
+  "launch": [
+    {
+      "id": "threadhawk",
+      "label": "Threadhawk",
+      "icon": "message-circle",
+      "description": "A session with the review queue beside the chat"
+    }
+  ],
+  "sessionViews": [
+    {
+      "id": "queue",
+      "label": "Threadhawk",
+      "folder": "panel",
+      "page": "index.html"
+    }
+  ],
   "settings": [
     {
       "id": "apiToken",

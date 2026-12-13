@@ -40,6 +40,8 @@ export const ProductRow = z.object({
   name: z.string().min(1),
   url: z.string(),
   status: OpenValue,
+  /** Only with `?counts=1` on a server that has it: the matches per status. */
+  counts: z.array(z.object({ status: z.string(), n: z.number() })).optional(),
 });
 
 export const ApiProducts = z.object({ products: z.array(ProductRow) });
@@ -99,3 +101,43 @@ export type ApiThread = z.infer<typeof ApiThread>;
 
 /** Any refusal: 4xx/5xx with a sentence. */
 export const ApiProblem = z.object({ ok: z.literal(false), message: z.string() });
+
+/** GET /match/<id>: one card, whichever tab it is in. */
+export const ApiMatch = z.object({ card: QueueCard });
+export type ApiMatch = z.infer<typeof ApiMatch>;
+
+const Fact = z.object({ id: z.number(), title: z.string(), body: z.string() });
+
+/** GET /product/<id>: the approved facts a reply may claim. */
+export const ApiProductFacts = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  url: z.string(),
+  description: z.string(),
+  does: z.array(Fact),
+  doesNot: z.array(Fact),
+  disclosure: z.string(),
+  audiences: z.array(z.object({ key: z.string(), name: z.string(), description: z.string() })),
+});
+export type ApiProductFacts = z.infer<typeof ApiProductFacts>;
+
+/** POST /act: the newest reply after the action, with the reply check's result. */
+export const ApiActed = z.object({
+  matchId: z.number().int().positive(),
+  status: OpenValue,
+  draft: z
+    .object({ body: z.string(), flag: z.string().nullable(), origin: z.string(), at: z.number() })
+    .nullable(),
+});
+export type ApiActed = z.infer<typeof ApiActed>;
+
+/** GET /page: the built page, as JSON. */
+export const ApiPage = z.object({
+  version: z.string().min(1),
+  js: z.string().min(1),
+  css: z.string(),
+});
+export type ApiPage = z.infer<typeof ApiPage>;
+
+export const REVIEW_ACTIONS = ["save", "approve", "skip", "posted", "reopen"] as const;
+export const REPLY_LIMIT = 40_000;

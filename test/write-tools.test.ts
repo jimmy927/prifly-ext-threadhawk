@@ -1,0 +1,300 @@
+import { describe, expect, test } from "bun:test";
+import { makeCard, TOKEN } from "./fake-server";
+import { cleanUp, show, world } from "./world";
+
+cleanUp();
+
+const S = "session-a";
+
+describe("threadhawk_save_draft", () => {
+  test("saves with no card, names the thread, and tells the page", async () => {
+    const w = world();
+    await show(w, S, 41, 7);
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "New reply" }, S);
+    expect(text).toContain("Draft saved. The check found nothing.");
+    expect(text).toContain('"Looking for an RTS" (r/rts), match 41');
+    expect(w.fake.confirms).toEqual([]);
+    expect(w.srv.acts()[0]?.body).toEqual({ matchId: 41, action: "save", draft: "New reply" });
+    const polled = (await w.fake.page(S, "orders")) as { orders: { order: { kind: string } }[] };
+    expect(polled.orders.map((o) => o.order.kind)).toContain("changed");
+  });
+
+  test("a flag from the check is said", async () => {
+    const w = world();
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "FLAG me", match: 41 }, S);
+    expect(text).toContain(
+      "Draft saved. The check says: it names Live Conquest without saying the author made it.",
+    );
+  });
+
+  test("with no match and nothing on screen in this session it says how to choose, and never uses another session's card", async () => {
+    const w = world();
+    await show(w, "other-session", 41, 7);
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "x" }, S);
+    expect(text).toContain("Not done: no thread is on screen in this session");
+    expect(text).toContain("give its match id");
+    expect(w.srv.acts()).toEqual([]);
+  });
+
+  test("a card with unsaved text is saved anyway and the person is said to be asked", async () => {
+    const w = world();
+    await show(w, S, 41, 7, { dirty: true, unsaved: [41] });
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "Session text" }, S);
+    expect(w.srv.acts()).toHaveLength(1);
+    expect(text).toContain("asks them which to keep");
+  });
+
+  test("a reply over the limit is refused, never cut", async () => {
+    const w = world();
+    await expect(
+      w.fake.callTool("threadhawk_save_draft", { text: "x".repeat(40_001), match: 41 }, S),
+    ).rejects.toThrow(/bad arguments/);
+    expect(w.srv.acts()).toEqual([]);
+  });
+
+  test("an unknown match is said, nothing is sent", async () => {
+    const w = world();
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "x", match: 999 }, S);
+    expect(text).toBe("Not done: Threadhawk has no thread with match id 999.");
+  });
+
+  test("a connection lost mid-write says it may have gone through", async () => {
+    const w = world();
+    w.srv.intercept = (seen) => (seen.method === "POST" ? "drop" : undefined);
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "x", match: 41 }, S);
+    expect(text).toContain("Not done:");
+    expect(text).toContain("may have gone through");
+  });
+});
+
+describe("approve and skip", () => {
+  const three = () => [
+    makeCard({ matchId: 1, threadId: 11, title: "One" }),
+    makeCard({ matchId: 2, threadId: 12, title: "Two", draft: null }),
+    makeCard({
+      matchId: 3,
+      threadId: 13,
+      title: "Three",
+      draftFlag: "names it without disclosure",
+    }),
+  ];
+
+  test("approve: one card naming every thread, no reply and check flags said, Always allow offered", async () => {
+    const w = world(three());
+    const text = await w.fake.callTool("threadhawk_approve", { matches: [1, 2, 3, 2] }, S);
+    expect(text).toBe("3 approved");
+    const [spec] = w.fake.confirms;
+    expect(w.fake.confirms).toHaveLength(1);
+    expect(spec?.title).toBe("Approve 3 replies");
+    expect(spec?.content).toContain("• One · r/rts");
+    expect(spec?.content).toContain(
+      "Two · r/rts (no reply yet: Threadhawk's server writes one with Gemini 3.8 Flash)",
+    );
+    expect(spec?.content).toContain("Three · r/rts (check: it names it without disclosure)");
+    expect(spec?.details).toContain("You still post each one yourself.");
+    expect((spec as { allow?: unknown }).allow).toEqual({
+      scope: "approve",
+      label: "approving replies",
+    });
+    expect(w.srv.acts().map((a) => (a.body as { matchId: number }).matchId)).toEqual([1, 2, 3]);
+  });
+
+  test("skip defaults to the card on screen and says the reason on the card", async () => {
+    const w = world(three());
+    await show(w, S, 2, 12);
+    const text = await w.fake.callTool("threadhawk_skip", { reason: "needs an offline game" }, S);
+    expect(text).toBe("Skipped");
+    const [spec] = w.fake.confirms;
+    expect(spec?.title).toBe("Skip a thread");
+    expect(spec?.summary).toBe("Two");
+    expect(spec?.content).toBe("needs an offline game");
+    expect((spec as { allow?: unknown }).allow).toEqual({
+      scope: "skip",
+      label: "skipping threads",
+    });
+  });
+
+  test("cancel sends nothing and answers exactly", async () => {
+    const w = world(three(), { confirm: false });
+    expect(await w.fake.callTool("threadhawk_skip", { matches: [1, 2] }, S)).toBe(
+      "Not done: you cancelled",
+    );
+    expect(w.srv.acts()).toEqual([]);
+  });
+
+  test("no confirm in this prifly: nothing is sent", async () => {
+    const w = world(three(), { features: ["secrets", "settings", "state"] });
+    const text = await w.fake.callTool("threadhawk_skip", { matches: [1] }, S);
+    expect(text).toContain("Not done:");
+    expect(text).toContain("Update prifly");
+    expect(w.srv.acts()).toEqual([]);
+  });
+
+  test("no Always allow without the feature", async () => {
+    const w = world(three(), { features: ["secrets", "settings", "state", "confirm"] });
+    await w.fake.callTool("threadhawk_skip", { matches: [1] }, S);
+    expect((w.fake.confirms[0] as { allow?: unknown }).allow).toBeUndefined();
+  });
+
+  test("a partly failed skip of 4 names the ones that were done and the ones that were not, and why", async () => {
+    const cards = [1, 2, 3, 4].map((n) =>
+      makeCard({ matchId: n, threadId: 10 + n, title: `T${n}` }),
+    );
+    const w = world(cards);
+    w.srv.intercept = (seen) =>
+      seen.method === "POST" && (seen.body as { matchId: number }).matchId === 3
+        ? new Response(JSON.stringify({ ok: false, message: "ledger busy" }), {
+            status: 422,
+            headers: { "content-type": "application/json" },
+          })
+        : undefined;
+    const text = await w.fake.callTool("threadhawk_skip", { matches: [1, 2, 3, 4] }, S);
+    expect(text).toContain("Partly done: 3 of 4 skipped.");
+    expect(text).toContain('Done: "T1" (r/rts), "T2" (r/rts), "T4" (r/rts)');
+    expect(text).toContain('Not skipped: "T3" (r/rts), match 3: ledger busy');
+    expect(text).not.toContain("Not tried");
+    expect(w.srv.acts()).toHaveLength(4);
+  });
+
+  test("an unreachable server stops the run and names what was not tried", async () => {
+    const cards = [1, 2, 3].map((n) => makeCard({ matchId: n, threadId: 10 + n, title: `T${n}` }));
+    const w = world(cards);
+    w.srv.intercept = (seen) =>
+      seen.method === "POST" && (seen.body as { matchId: number }).matchId === 2
+        ? "drop"
+        : undefined;
+    const text = await w.fake.callTool("threadhawk_skip", { matches: [1, 2, 3] }, S);
+    expect(text).toContain("Partly done: 1 of 3 skipped.");
+    expect(text).toContain("may have gone through");
+    expect(text).toContain('Not tried (stopped early): "T3" (r/rts)');
+    expect(w.srv.acts()).toHaveLength(2);
+  });
+
+  test("cards already in the target state are said and not sent", async () => {
+    const w = world([
+      makeCard({ matchId: 1, status: "skipped", title: "Gone" }),
+      makeCard({ matchId: 2, threadId: 12, title: "Two" }),
+    ]);
+    const text = await w.fake.callTool("threadhawk_skip", { matches: [1, 2] }, S);
+    expect(text).toContain("Skipped");
+    expect(text).toContain('"Gone" (r/rts) is already skipped');
+    expect(w.srv.acts()).toHaveLength(1);
+    const only = await w.fake.callTool("threadhawk_skip", { matches: [1] }, S);
+    expect(only).toContain("Nothing to do");
+  });
+
+  test("more than 50 or none are refused", async () => {
+    const w = world();
+    await expect(
+      w.fake.callTool(
+        "threadhawk_skip",
+        { matches: Array.from({ length: 51 }, (_, i) => i + 1) },
+        S,
+      ),
+    ).rejects.toThrow(/bad arguments/);
+    await expect(w.fake.callTool("threadhawk_skip", { matches: [] }, S)).rejects.toThrow(
+      /bad arguments/,
+    );
+  });
+
+  test("with nothing on screen in this session and no matches it says how to choose", async () => {
+    const w = world();
+    await show(w, "other", 41, 7);
+    expect(await w.fake.callTool("threadhawk_approve", {}, S)).toContain(
+      "no thread is on screen in this session",
+    );
+  });
+});
+
+describe("threadhawk_posted", () => {
+  const url = "https://www.reddit.com/r/rts/comments/abc/x/k2x9p1/";
+
+  test("always a card with the thread and the address, never Always allow", async () => {
+    const w = world();
+    const text = await w.fake.callTool("threadhawk_posted", { url, match: 41 }, S);
+    expect(text).toContain("Marked posted");
+    const [spec] = w.fake.confirms;
+    expect(spec?.title).toBe("Mark as posted");
+    expect(spec?.summary).toBe("Looking for an RTS");
+    expect(spec?.content).toBe(url);
+    expect(spec?.details).toBe("Threadhawk checks this address after 1 and 7 days.");
+    expect((spec as { allow?: unknown }).allow).toBeUndefined();
+    expect(w.srv.acts()[0]?.body).toEqual({ matchId: 41, action: "posted", postedUrl: url });
+  });
+
+  test("elsewhere is passed on", async () => {
+    const w = world();
+    await w.fake.callTool("threadhawk_posted", { url, match: 41, elsewhere: true }, S);
+    expect(w.srv.acts()[0]?.body).toMatchObject({ postedElsewhere: true });
+  });
+
+  test("a 422 returns the server's own words", async () => {
+    const w = world();
+    const text = await w.fake.callTool(
+      "threadhawk_posted",
+      { url: "https://bad.example/x", match: 41 },
+      S,
+    );
+    expect(text).toBe(
+      "Not done: That address is not on this thread's site: paste the reply's own link.",
+    );
+  });
+
+  test("cancel sends nothing", async () => {
+    const w = world([makeCard()], { confirm: false });
+    expect(await w.fake.callTool("threadhawk_posted", { url, match: 41 }, S)).toBe(
+      "Not done: you cancelled",
+    );
+    expect(w.srv.acts()).toEqual([]);
+  });
+
+  test("a bad address is refused before anything", async () => {
+    const w = world();
+    await expect(
+      w.fake.callTool("threadhawk_posted", { url: "ftp://x", match: 41 }, S),
+    ).rejects.toThrow(/bad arguments/);
+  });
+});
+
+describe("an older server", () => {
+  test("every write says it cannot save yet, the reading tools work", async () => {
+    const w = world();
+    w.srv.old = true;
+    const save = await w.fake.callTool("threadhawk_save_draft", { text: "x", match: 41 }, S);
+    expect(save).toContain("Not done:");
+    const skip = await w.fake.callTool("threadhawk_skip", { matches: [41] }, S);
+    expect(skip).toContain("This Threadhawk cannot save yet");
+    expect(w.srv.acts()).toEqual([]);
+    expect(await w.fake.callTool("threadhawk_products", {}, S)).toContain("liveconquest");
+    expect(await w.fake.callTool("threadhawk_queue", { product: "liveconquest" }, S)).toContain(
+      "Looking for an RTS",
+    );
+    expect(await w.fake.callTool("threadhawk_thread", { threadId: 7 }, S)).toContain(
+      "Body of thread 7",
+    );
+  });
+
+  test("a proxy's sign-in page on act is read as an older server too", async () => {
+    const w = world();
+    w.srv.intercept = (seen) =>
+      seen.method === "POST" ? new Response("<html>sign in</html>", { status: 403 }) : undefined;
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "x", match: 41 }, S);
+    expect(text).toContain("This Threadhawk cannot save yet");
+  });
+});
+
+test("the token is in no answer, no log and no confirm card", async () => {
+  const w = world();
+  await show(w, S, 41, 7);
+  const answers = [
+    await w.fake.callTool("threadhawk_save_draft", { text: "x" }, S),
+    await w.fake.callTool("threadhawk_approve", {}, S),
+    await w.fake.callTool("threadhawk_posted", { url: "https://x.example/p", match: 41 }, S),
+  ];
+  w.srv.down = true;
+  answers.push(
+    await w.fake.callTool("threadhawk_skip", { matches: [41] }, S).catch((e: Error) => e.message),
+  );
+  const everything = JSON.stringify([answers, w.fake.logs, w.fake.confirms, w.fake.shown]);
+  expect(everything).not.toContain(TOKEN);
+});

@@ -5,7 +5,14 @@
  * threadhawk's apps/mcp/src/format.ts.
  */
 
-import type { ApiProducts, ApiQueue, ApiThread, PromoPolicy, QueueCard } from "./schemas";
+import type {
+  ApiProductFacts,
+  ApiProducts,
+  ApiQueue,
+  ApiThread,
+  PromoPolicy,
+  QueueCard,
+} from "./schemas";
 
 const DAY_MS = 86_400_000;
 
@@ -28,7 +35,7 @@ const POLICY_WORD: Record<PromoPolicy, string> = {
   unknown: "promo policy unknown",
 };
 
-function policy(card: QueueCard): string {
+export function policy(card: Pick<QueueCard, "promoPolicy" | "venuePolicy">): string {
   return POLICY_WORD[card.promoPolicy ?? card.venuePolicy];
 }
 
@@ -113,4 +120,26 @@ export function formatThread(t: ApiThread): string {
   const why = t.fetchReason !== null ? `: ${t.fetchReason}` : "";
   const head = `# Thread ${t.threadId} (fetch ${t.fetchStatus ?? "unknown"}${why})`;
   return `${head}\n\n${t.bodyMd ?? "No body stored."}`;
+}
+
+/** A product's approved facts as Markdown: what a reply may claim, and what it must not. */
+export function formatFacts(p: ApiProductFacts): string {
+  const list = (items: { title: string; body: string }[]) =>
+    items.length === 0 ? ["(none)"] : items.map((f) => `- **${f.title}** ${f.body}`.trim());
+  const audiences = p.audiences.map((a) => `- ${a.name}: ${a.description}`.trim());
+  return [
+    `# ${p.name} (${p.id})`,
+    p.url,
+    "",
+    `**What it is:** ${p.description || "(no description)"}`,
+    "",
+    "## What it does (approved; the only claims allowed)",
+    ...list(p.does),
+    "",
+    "## What it does NOT do (never claim these)",
+    ...list(p.doesNot),
+    "",
+    `## Disclosure\n${p.disclosure || "(none stated)"}`,
+    ...(audiences.length === 0 ? [] : ["", "## Audiences", ...audiences]),
+  ].join("\n");
 }

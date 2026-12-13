@@ -1,12 +1,16 @@
 /**
- * Threadhawk's read-only API as the tools call it: GET only, a bearer token,
- * every answer parsed with Zod. A refusal or an answer that does not parse
- * throws one sentence, which prifly returns to the session as a tool error.
+ * Threadhawk's API as the tools, the chip and the page's bridge call it: a
+ * bearer token, every answer parsed with Zod, redirects never followed (a
+ * sign-in page must not look like an answer). The reading tools throw one
+ * sentence (`apiGet`, which prifly returns to the session as a tool error);
+ * everything else gets outcomes as data (`read`, `postAct`, `problemOf`). The
+ * token is only ever put in a request header, and is scrubbed out of any text
+ * a failure carries.
  */
 
 import type { z } from "zod";
 import type { Target } from "./credentials";
-import { ApiProblem, ApiProducts, ApiQueue, ApiThread } from "./schemas";
+import { ApiActed, ApiProblem, ApiProducts, ApiQueue, ApiThread } from "./schemas";
 
 export type QueueQuery = {
   product: string;
@@ -19,6 +23,38 @@ export function queuePath(q: QueueQuery): string {
   const params = new URLSearchParams({ product: q.product, status: q.status, sort: q.sort });
   if (q.venue !== null) params.set("venue", q.venue);
   return `queue?${params}`;
+}
+
+/** An HTTP answer; status 0 is no answer at all (`why` says what failed). */
+export type Answer = { status: number; body: unknown; why: string };
+
+export function scrub(text: string, target: Target): string {
+  return target.token === null || target.token === "" ? text : text.split(target.token).join("…");
+}
+
+/** One request to `/api/v1/<path>`. Never throws. */
+export async function call(
+  target: Target,
+  method: "GET" | "POST",
+  path: string,
+  json?: unknown,
+): Promise<Answer> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (target.token !== null) headers["authorization"] = `Bearer ${target.token}`;
+  const init: RequestInit = { method, headers, redirect: "manual" };
+  if (json !== undefined) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(json);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${target.baseUrl}/api/v1/${path}`, init);
+  } catch (caught) {
+    const why = caught instanceof Error ? caught.message : String(caught);
+    return { status: 0, body: undefined, why: scrub(why, target) };
+  }
+  const body: unknown = await res.json().catch(() => undefined);
+  return { status: res.status, body, why: "" };
 }
 
 /** The sentence for a non-2xx answer. */
@@ -36,31 +72,119 @@ function refusal(target: Target, what: string, status: number, body: unknown): s
   return `Threadhawk ${what}: HTTP ${status}${said || " with no message"}.`;
 }
 
+function badAnswer(what: string, error: z.ZodError): string {
+  const first = error.issues[0];
+  const where = first === undefined ? "" : ` (${first.path.join(".") || "root"}: ${first.message})`;
+  return `Threadhawk ${what}: unexpected answer${where}.`;
+}
+
+const ok = (status: number): boolean => status >= 200 && status <= 299;
+
 export async function apiGet<T>(target: Target, path: string, schema: z.ZodType<T>): Promise<T> {
   const what = path.split("?")[0] ?? path;
-  const url = `${target.baseUrl}/api/v1/${path}`;
-  const headers: Record<string, string> = { accept: "application/json" };
-  if (target.token !== null) headers["authorization"] = `Bearer ${target.token}`;
-  let res: Response;
-  try {
-    res = await fetch(url, { headers, redirect: "manual" });
-  } catch (caught) {
-    const why = caught instanceof Error ? caught.message : String(caught);
-    throw new Error(`Threadhawk ${what}: could not reach ${target.baseUrl} (${why}).`);
+  const answer = await call(target, "GET", path);
+  if (answer.status === 0) {
+    throw new Error(`Threadhawk ${what}: could not reach ${target.baseUrl} (${answer.why}).`);
   }
-  const body: unknown = await res.json().catch(() => undefined);
-  if (!res.ok) throw new Error(refusal(target, what, res.status, body));
-  if (body === undefined) {
-    throw new Error(`Threadhawk ${what}: the answer was not JSON (HTTP ${res.status}).`);
+  if (!ok(answer.status)) throw new Error(refusal(target, what, answer.status, answer.body));
+  if (answer.body === undefined) {
+    throw new Error(`Threadhawk ${what}: the answer was not JSON (HTTP ${answer.status}).`);
   }
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    const first = parsed.error.issues[0];
-    const where =
-      first === undefined ? "" : ` (${first.path.join(".") || "root"}: ${first.message})`;
-    throw new Error(`Threadhawk ${what}: unexpected answer${where}.`);
-  }
+  const parsed = schema.safeParse(answer.body);
+  if (!parsed.success) throw new Error(badAnswer(what, parsed.error));
   return parsed.data;
+}
+
+export type ProblemKind =
+  | "unreachable"
+  | "notSetUp"
+  | "token"
+  | "off"
+  | "tooOld"
+  | "notFound"
+  | "refused"
+  | "server";
+export type Problem = { kind: ProblemKind; message: string; status: number };
+
+export const OLD_SERVER =
+  "This Threadhawk cannot save yet: the server only reads. The reading tools still work; saving, approving, skipping and marking posted need the next deploy of Threadhawk.";
+
+const MISSING = /^no (match|product|thread) /;
+const API_OFF = /^the API is off/;
+
+/** A failed answer (not 2xx, or none) as a problem the callers can word. */
+export function problemOf(target: Target, answer: Answer): Problem {
+  const { status } = answer;
+  const said = ApiProblem.safeParse(answer.body);
+  const message = said.success ? said.data.message : `the server answered ${status}`;
+  const make = (kind: ProblemKind, text = message): Problem => ({ kind, message: text, status });
+  if (status === 0) return make("unreachable", `could not reach ${target.baseUrl} (${answer.why})`);
+  // A proxy's page or a redirect to a sign-in is not Threadhawk's own sentence.
+  if (!said.success && status < 500) return make("tooOld", OLD_SERVER);
+  if (status === 401) return make("token");
+  if (status === 503 && API_OFF.test(message)) return make("off");
+  if (status === 404 || status === 405) {
+    return MISSING.test(message) ? make("notFound") : make("tooOld", OLD_SERVER);
+  }
+  return status >= 500 ? make("server") : make("refused");
+}
+
+/** A problem as one sentence for a session. */
+export function sayProblem(p: Problem): string {
+  switch (p.kind) {
+    case "unreachable":
+      return `Threadhawk cannot be reached: ${p.message}.`;
+    case "token":
+      return `Threadhawk refused the API token (${p.message}): check it in Settings → Extensions → Threadhawk.`;
+    case "off":
+      return "Threadhawk's API is off: the server has no API token set.";
+    default:
+      return /[.!?]$/.test(p.message) ? p.message : `${p.message}.`;
+  }
+}
+
+export type Read<T> = { ok: true; data: T } | { ok: false; problem: Problem };
+
+/** A GET as data: the parsed answer or the problem. */
+export async function read<T>(
+  target: Target,
+  path: string,
+  schema: z.ZodType<T>,
+): Promise<Read<T>> {
+  const answer = await call(target, "GET", path);
+  if (!ok(answer.status)) return { ok: false, problem: problemOf(target, answer) };
+  const parsed = schema.safeParse(answer.body);
+  if (parsed.success) return { ok: true, data: parsed.data };
+  const message = badAnswer(path.split("?")[0] ?? path, parsed.error);
+  return { ok: false, problem: { kind: "server", message, status: answer.status } };
+}
+
+export type ActBody = {
+  matchId: number;
+  action: "save" | "approve" | "skip" | "posted" | "reopen";
+  draft?: string;
+  postedUrl?: string;
+  postedElsewhere?: boolean;
+};
+
+export type ActResult =
+  | { ok: true; acted: ApiActed }
+  // `unknown`: no answer came, so the write may or may not have happened.
+  | { ok: false; problem: Problem; unknown: boolean };
+
+export async function postAct(target: Target, body: ActBody): Promise<ActResult> {
+  const answer = await call(target, "POST", "act", body);
+  if (ok(answer.status)) {
+    const parsed = ApiActed.safeParse(answer.body);
+    if (parsed.success) return { ok: true, acted: parsed.data };
+    const message = "Threadhawk act: unexpected answer.";
+    return {
+      ok: false,
+      problem: { kind: "server", message, status: answer.status },
+      unknown: true,
+    };
+  }
+  return { ok: false, problem: problemOf(target, answer), unknown: answer.status === 0 };
 }
 
 export const getProducts = (t: Target) => apiGet(t, "products", ApiProducts);

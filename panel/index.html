@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Threadhawk</title>
+    <link rel="stylesheet" href="style.css" />
+    <script>
+      // Before the first paint: the window says light or dark in the query.
+      if (new URLSearchParams(location.search).get("theme") === "dark") {
+        document.documentElement.classList.add("dark");
+      }
+    </script>
+  </head>
+  <body>
+    <noscript>Threadhawk needs JavaScript.</noscript>
+    <div id="bars"></div>
+    <div id="shell"></div>
+    <div id="page" hidden></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
