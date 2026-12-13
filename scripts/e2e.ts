@@ -58,7 +58,8 @@ const first = (
 if (first === undefined) throw new Error("no active product in this Threadhawk");
 
 say("threadhawk_open", await tool("threadhawk_open", { product: first.name.toUpperCase() }));
-say("the open order, as a fresh page gets it", await page("orders"));
+const polled = (await page("orders")) as { epoch: string; seq: number };
+say("the open order, as a fresh page gets it", polled);
 const bundle = (await page("bundle")) as { state: string; version?: string; js?: string };
 check(
   bundle.state === "bundle" && (bundle.js?.length ?? 0) > 1000,
@@ -71,7 +72,10 @@ const queue = (await got(`queue?product=${first.id}&status=review&sort=priority`
 };
 const cards = queue.cards;
 if (cards.length < 5) throw new Error(`need at least 5 cards to review, got ${cards.length}`);
-const [one, two, ...rest] = cards as [Card, Card, ...Card[]];
+// A card with no reply yet shows the "writing" mark; the others fill the rest.
+const bare = cards.find((c) => c.draft === null) ?? cards[0];
+if (bare === undefined) throw new Error("no cards");
+const [one, two, ...rest] = [bare, ...cards.filter((c) => c !== bare)] as [Card, Card, ...Card[]];
 await page("screen", {
   body: {
     product: first.id,
@@ -87,7 +91,10 @@ say(
   "threadhawk_thread (no id: the one on screen, for a reply)",
   await tool("threadhawk_thread", { forReply: true }),
 );
-say("orders after forReply", await page("orders", { query: { epoch: "x", after: "0" } }));
+say(
+  "orders after forReply (this page's cursor)",
+  await page("orders", { query: { epoch: polled.epoch, after: String(polled.seq) } }),
+);
 
 say(
   "threadhawk_save_draft",

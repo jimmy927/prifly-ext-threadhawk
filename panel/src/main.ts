@@ -101,6 +101,7 @@ class ShellApp {
   }
 
   private mount(version: string, js: string, css: string): void {
+    if (this.retry !== null) window.clearTimeout(this.retry);
     const style = document.createElement("style");
     style.textContent = css;
     document.head.append(style);

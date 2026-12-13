@@ -395,6 +395,8 @@ class ShellApp {
     this.mount(String(a["version"]), String(a["js"]), String(a["css"]));
   }
   mount(version, js, css) {
+    if (this.retry !== null)
+      window.clearTimeout(this.retry);
     const style = document.createElement("style");
     style.textContent = css;
     document.head.append(style);

@@ -108,8 +108,11 @@ frame, the message box for quotes, a dark switch, buttons to call any tool,
 confirm cards, the shown views, the chip, "stop the extension", "restart the
 extension" (same state), "switch away and back" (the frame is destroyed and
 remade), and a way to point at a wrong token or a dead port.
-`bun scripts/e2e.ts <baseUrl>` runs the tools and routes over a seeded
-Threadhawk (see the commands in the drop's OUT.md).
+`bun scripts/e2e-server.ts <threadhawk checkout> <port> <token file>` starts a
+throwaway seeded Threadhawk (its own test ledger, a token made up for the run),
+and `THREADHAWK_API_TOKEN=… bun scripts/e2e.ts <baseUrl>` runs the tools and
+page routes over it. It writes (drafts, approve, skip, posted): throwaway
+ledgers only, and a fresh server for each run.
 
 ## Checks
 
