@@ -437,7 +437,7 @@ describe("threadhawk_prepare_post", () => {
   });
 
   const refusal =
-    (card: object, session = false) =>
+    (card: Record<string, unknown>, session = false) =>
     async () => {
       const w = world([makeCard(card)]);
       if (session) await show(w, S, 41, 7, { dirty: true, unsaved: [41] });
