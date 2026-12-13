@@ -7,32 +7,34 @@ import type { UnsavedSync } from "../panel/src/unsaved";
 import { barsHtml, Painter } from "../panel/src/words";
 
 describe("the host after an extension restart", () => {
-  test("resend gives the last on-screen report again", () => {
-    const posted: unknown[] = [];
+  const screen = {
+    product: "p",
+    tab: "review",
+    venue: null,
+    matchId: 4,
+    threadId: 5,
+    dirty: false,
+    unsaved: [],
+  };
+
+  test("resend sends nothing before a first report, and the same report again after it", async () => {
+    const sent: unknown[] = [];
     const channel = new Channel(
-      async () => new Response("{}"),
+      async (url, init) => {
+        if (url === "api/screen") sent.push(JSON.parse(String(init?.body)));
+        return new Response("{}");
+      },
       () => undefined,
     );
     const sync = { load: async () => [], save: async () => undefined } as unknown as UnsavedSync;
-    const host = makeHost(channel, sync, {
-      post: () => undefined,
-      seen: (o) => void posted.push(o),
-    });
+    const host = makeHost(channel, sync, { post: () => undefined, seen: () => undefined });
     host.resend();
-    const screen = {
-      product: "p",
-      tab: "review",
-      venue: null,
-      matchId: 4,
-      threadId: 5,
-      dirty: false,
-      unsaved: [],
-    };
+    await Bun.sleep(10);
+    expect(sent).toEqual([]);
     host.onScreen(screen as never);
     host.resend();
-    expect(posted.filter((o) => JSON.stringify(o).includes('"matchId":4')).length).toBeGreaterThan(
-      0,
-    );
+    await Bun.sleep(10);
+    expect(sent).toEqual([screen, screen]);
   });
 });
 
@@ -60,6 +62,10 @@ describe("style.css", () => {
     for (const [, , decls] of bodyRules) {
       expect(decls).not.toMatch(/(^|;)\s*(font|font-family|background|background-color|color)\s*:/);
     }
+  });
+  test("color-scheme is declared for light and for dark, globally", () => {
+    expect(css).toMatch(/:root\s*\{[^}]*color-scheme:\s*light/);
+    expect(css).toMatch(/:root\.dark\s*\{[^}]*color-scheme:\s*dark/);
   });
   test("the height chain fills the frame and hidden still hides the page", () => {
     expect(css).toMatch(/html\s*,\s*body\s*\{[^}]*height:\s*100%/);

@@ -5,6 +5,7 @@
  * to #shell and #bars only, and the page fills what is left of the frame.
  */
 :root {
+  color-scheme: light;
   --th-shell-bg: #fafafa;
   --th-shell-fg: #1c1c22;
   --th-shell-muted: #5d5d6b;
@@ -14,6 +15,7 @@
   --th-shell-bar-fg: #4a3b00;
 }
 :root.dark {
+  color-scheme: dark;
   --th-shell-bg: #17171c;
   --th-shell-fg: #ececf1;
   --th-shell-muted: #a3a3b2;

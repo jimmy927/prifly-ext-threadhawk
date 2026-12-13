@@ -106,13 +106,16 @@ async function productOfMatch(env: Env, match: number): Promise<Got<string | und
     (a, b) => Number(b.id === onScreen) - Number(a.id === onScreen),
   );
   if (candidates.length === 1) return { ok: true, value: candidates[0]?.id };
+  let failure: string | null = null;
   for (const product of candidates) {
     const path = `queue?${new URLSearchParams({ product: product.id, status: card.value.status })}`;
     const got = await read(env.target, path, ApiQueue);
-    if (got.ok && got.data.cards.some((c) => c.matchId === match)) {
+    if (!got.ok) failure ??= sayProblem(got.problem);
+    else if (got.data.cards.some((c) => c.matchId === match))
       return { ok: true, value: product.id };
-    }
   }
+  // Not found because a read failed: that is the reason to give, not "say which".
+  if (failure !== null) return { ok: false, text: `${NOT_DONE} ${failure}` };
   const names = candidates.map((p) => `${p.name} (${p.id})`).join(", ");
   return {
     ok: false,

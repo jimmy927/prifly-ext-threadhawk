@@ -32,12 +32,18 @@ export function scrub(text: string, target: Target): string {
   return target.token === null || target.token === "" ? text : text.split(target.token).join("…");
 }
 
-/** One request to `/api/v1/<path>`. Never throws. */
+/** A read that takes longer than this is a server that drops packets: say so, do not hang. */
+export const READ_MS = 8_000;
+/** The one write may wait on the server (a draft check); longer, so a slow answer is not a lost one. */
+export const WRITE_MS = 30_000;
+
+/** One request to `/api/v1/<path>`. Never throws. `timeoutMs` is for tests. */
 export async function call(
   target: Target,
   method: "GET" | "POST",
   path: string,
   json?: unknown,
+  timeoutMs: number = method === "GET" ? READ_MS : WRITE_MS,
 ): Promise<Answer> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (target.token !== null) headers["authorization"] = `Bearer ${target.token}`;
@@ -45,7 +51,7 @@ export async function call(
     method,
     headers,
     redirect: "manual",
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   };
   if (json !== undefined) {
     headers["content-type"] = "application/json";

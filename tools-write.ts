@@ -8,6 +8,7 @@
 
 import type { ConfirmSpec } from "@prifly/extension-api";
 import { z } from "zod";
+import { moveOn } from "./advance";
 import { type ActBody, type Problem, postAct, sayProblem } from "./client";
 import { ask, type Env, holdsUnsaved, label, matchesOf, NO_CARD, NOT_DONE, readCard } from "./env";
 import type { QueueCard } from "./schemas";
@@ -82,10 +83,15 @@ const WORDS = {
 
 /** What the card says about a reply the person should know before approving. */
 function noteOf(kind: Kind, card: QueueCard): string | null {
-  if (kind !== "approve") return null;
-  if (card.draft === null)
-    return "no reply yet: Threadhawk's server writes one with Gemini 3.8 Flash";
-  return card.draftFlag === null ? null : `check: it ${card.draftFlag}`;
+  const notes: string[] = [];
+  // A thread that is not in review: say so, so nobody approves a skipped or posted one unawares.
+  if (card.status !== "review") notes.push(`not in review: now ${card.status}`);
+  if (kind === "approve" && card.draft === null) {
+    notes.push("no reply yet: Threadhawk's server writes one with Gemini 3.8 Flash");
+  } else if (kind === "approve" && card.draftFlag !== null) {
+    notes.push(`check: it ${card.draftFlag}`);
+  }
+  return notes.length === 0 ? null : notes.join("; ");
 }
 
 const MOVES = {
@@ -184,6 +190,13 @@ async function sendAll(env: Env, kind: Kind, todo: QueueCard[], said: string[]):
   if (failed.length > 0) out.push(`Not ${w.done}: ${failed.join(" | ")}`);
   if (rest.length > 0) out.push(`Not tried (stopped early): ${names(rest)}.`);
   if (said.length > 0) out.push(`Left as they were: ${said.join("; ")}.`);
+  if (kind === "skip" && done.length > 0) {
+    const next = await moveOn(
+      env,
+      done.map((c) => c.matchId),
+    );
+    if (next !== null) out.push(next);
+  }
   return out.join("\n");
 }
 
@@ -210,5 +223,7 @@ export async function runPosted(env: Env, a: z.infer<typeof PostedArgs>): Promis
   const done = await postAct(env.target, body);
   if (!done.ok) return `${NOT_DONE} ${done.unknown ? NO_ANSWER : sayProblem(done.problem)}`;
   env.hawk.wrote(env.session, id, false);
-  return "Marked posted. Threadhawk checks the address after 1 and 7 days.";
+  const text = "Marked posted. Threadhawk checks the address after 1 and 7 days.";
+  const next = await moveOn(env, [id]);
+  return next === null ? text : `${text}\n${next}`;
 }

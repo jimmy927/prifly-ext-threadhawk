@@ -92,26 +92,46 @@ describe("the status chip", () => {
     expect(w.srv.seen.length).toBe(count);
   });
 
-  test("stopping clears the first-draw timer and the interval", async () => {
-    const cleared: unknown[] = [];
-    const realClearTimeout = globalThis.clearTimeout;
-    const realClearInterval = globalThis.clearInterval;
-    globalThis.clearTimeout = ((h: never) => {
-      cleared.push(h);
-      realClearTimeout(h);
-    }) as typeof clearTimeout;
-    globalThis.clearInterval = ((h: never) => {
-      cleared.push(h);
-      realClearInterval(h);
-    }) as typeof clearInterval;
+  test("stopping clears exactly the first-draw timer and the interval that activate made", async () => {
+    const made = { timeouts: [] as unknown[], intervals: [] as unknown[] };
+    const cleared = { timeouts: [] as unknown[], intervals: [] as unknown[] };
+    const real = {
+      setTimeout: globalThis.setTimeout,
+      setInterval: globalThis.setInterval,
+      clearTimeout: globalThis.clearTimeout,
+      clearInterval: globalThis.clearInterval,
+    };
+    let w: ReturnType<typeof world>;
     try {
-      const w = world([makeCard()], { chipAtStart: true });
+      globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+        const handle = real.setTimeout(...args);
+        made.timeouts.push(handle);
+        return handle;
+      }) as typeof setTimeout;
+      globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+        const handle = real.setInterval(...args);
+        made.intervals.push(handle);
+        return handle;
+      }) as typeof setInterval;
+      w = world([makeCard()], { chipAtStart: true });
+      globalThis.setTimeout = real.setTimeout;
+      globalThis.setInterval = real.setInterval;
+      globalThis.clearTimeout = ((h: never) => {
+        cleared.timeouts.push(h);
+        real.clearTimeout(h);
+      }) as typeof clearTimeout;
+      globalThis.clearInterval = ((h: never) => {
+        cleared.intervals.push(h);
+        real.clearInterval(h);
+      }) as typeof clearInterval;
       w.fake.stop();
     } finally {
-      globalThis.clearTimeout = realClearTimeout;
-      globalThis.clearInterval = realClearInterval;
+      Object.assign(globalThis, real);
     }
-    expect(cleared.length).toBeGreaterThanOrEqual(1);
+    expect(made.intervals).toHaveLength(1);
+    expect(made.timeouts.length).toBeGreaterThanOrEqual(1);
+    expect(cleared.intervals).toEqual(made.intervals);
+    for (const handle of made.timeouts) expect(cleared.timeouts).toContain(handle);
   });
 
   test("a 2xx answer that does not parse is worded as not understood", async () => {

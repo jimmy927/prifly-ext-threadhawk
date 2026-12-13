@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeCard, TOKEN } from "./fake-server";
-import { cleanUp, show, world } from "./world";
+import { cleanUp, pager, show, world } from "./world";
 
 cleanUp();
 
@@ -116,7 +116,7 @@ describe("approve and skip", () => {
     const w = world(three());
     await show(w, S, 2, 12);
     const text = await w.fake.callTool("threadhawk_skip", { reason: "needs an offline game" }, S);
-    expect(text).toBe("Skipped");
+    expect(text).toBe('Skipped\nNext on screen: "One" (r/rts), match 1.');
     const [spec] = w.fake.confirms;
     expect(spec?.title).toBe("Skip a thread");
     expect(spec?.summary).toBe("Two");
@@ -310,4 +310,122 @@ test("the token is in no answer, no log and no confirm card", async () => {
   );
   const everything = JSON.stringify([answers, w.fake.logs, w.fake.confirms, w.fake.shown]);
   expect(everything).not.toContain(TOKEN);
+});
+
+describe("moving the page on after posted or skipped", () => {
+  const cards = () => [
+    makeCard({ matchId: 1, threadId: 11, title: "One" }),
+    makeCard({ matchId: 2, threadId: 12, title: "Two" }),
+  ];
+  const POSTED = { url: "https://reddit.com/r/rts/abc/xyz", match: 1 };
+
+  test("posted: an open order for the next review card, in the same product and venue, and a line saying so", async () => {
+    const w = world(cards());
+    await show(w, S, 1, 11, { venue: "r/rts" });
+    const text = await w.fake.callTool("threadhawk_posted", POSTED, S);
+    expect(text).toContain('Next on screen: "Two" (r/rts), match 2.');
+    const queue = w.srv.seen.filter((x) => x.path.startsWith("queue?")).at(-1)?.path ?? "";
+    expect(queue).toContain("status=review");
+    expect(queue).toContain("sort=priority");
+    expect(queue).toContain("venue=r%2Frts");
+    const next = pager(w, S);
+    const got = await next();
+    expect(got.orders.map((o) => o.order)).toContainEqual({
+      kind: "open",
+      product: "liveconquest",
+      tab: "review",
+      venue: "r/rts",
+      matchId: 2,
+    });
+  });
+
+  test("posted of the last card says nothing is left", async () => {
+    const w = world([makeCard()]);
+    await show(w, S, 41, 7);
+    const text = await w.fake.callTool("threadhawk_posted", { ...POSTED, match: 41 }, S);
+    expect(text).toContain("Nothing is left to review.");
+  });
+
+  test("skip that includes the card on screen moves on, skipping others does not", async () => {
+    const three = [...cards(), makeCard({ matchId: 3, threadId: 13, title: "Three" })];
+    const w = world(three);
+    await show(w, S, 3, 13);
+    const first = await w.fake.callTool("threadhawk_skip", { matches: [1] }, S);
+    expect(first).toBe("Skipped");
+    const second = await w.fake.callTool("threadhawk_skip", { matches: [2, 3] }, S);
+    expect(second).toContain("Nothing is left to review.");
+  });
+
+  test("it does not move when the page shows another card, is not alive, or holds unsaved text", async () => {
+    const other = world(cards());
+    await show(other, S, 2, 12);
+    expect(await other.fake.callTool("threadhawk_posted", POSTED, S)).not.toContain(
+      "Next on screen",
+    );
+    expect(other.srv.seen.some((x) => x.path.startsWith("queue?"))).toBe(false);
+
+    const away = world(cards());
+    expect(await away.fake.callTool("threadhawk_posted", POSTED, S)).not.toContain(
+      "Next on screen",
+    );
+
+    const typing = world(cards());
+    await show(typing, S, 1, 11, { dirty: true, unsaved: [1] });
+    const text = await typing.fake.callTool("threadhawk_posted", POSTED, S);
+    expect(text).not.toContain("Next on screen");
+    expect(text).not.toContain("Nothing is left");
+  });
+
+  test("approve never moves on", async () => {
+    const w = world(cards());
+    await show(w, S, 1, 11);
+    const text = await w.fake.callTool("threadhawk_approve", { matches: [1] }, S);
+    expect(text).toBe("Approved");
+    expect(w.srv.seen.some((x) => x.path.startsWith("queue?"))).toBe(false);
+  });
+
+  test("when reading the next card fails the write's answer stands, with no error", async () => {
+    const w = world(cards());
+    await show(w, S, 1, 11);
+    w.srv.intercept = (seen) =>
+      seen.path.startsWith("queue?") ? new Response("{}", { status: 500 }) : undefined;
+    expect(await w.fake.callTool("threadhawk_skip", { matches: [1] }, S)).toBe("Skipped");
+  });
+});
+
+describe("the approve and skip card says when a thread is not in review", () => {
+  test("a skipped or posted thread is named on the card", async () => {
+    const w = world([
+      makeCard({ matchId: 1, title: "One", status: "skipped" }),
+      makeCard({ matchId: 2, threadId: 12, title: "Two", status: "posted" }),
+    ]);
+    await w.fake.callTool("threadhawk_approve", { matches: [1, 2] }, S);
+    const content = w.fake.confirms[0]?.content ?? "";
+    expect(content).toContain("One · r/rts (not in review: now skipped");
+    expect(content).toContain("Two · r/rts (not in review: now posted");
+    const single = world([makeCard({ status: "skipped" })]);
+    await single.fake.callTool("threadhawk_approve", { matches: [41] }, S);
+    expect(single.fake.confirms[0]?.content).toContain("not in review: now skipped");
+  });
+
+  test("a thread in review has no such note", async () => {
+    const w = world([makeCard()]);
+    await w.fake.callTool("threadhawk_skip", { matches: [41] }, S);
+    expect(w.fake.confirms[0]?.content).not.toContain("not in review");
+  });
+});
+
+describe("a gateway failure stops a multi-card run", () => {
+  test("the first 504 stops the rest and says it may have gone through", async () => {
+    const w = world([
+      makeCard({ matchId: 1, title: "One" }),
+      makeCard({ matchId: 2, threadId: 12, title: "Two" }),
+    ]);
+    w.srv.intercept = (seen) =>
+      seen.method === "POST" ? new Response("<html>504</html>", { status: 504 }) : undefined;
+    const text = await w.fake.callTool("threadhawk_skip", { matches: [1, 2] }, S);
+    expect(text).toContain("may have gone through");
+    expect(text).toContain("Not tried (stopped early)");
+    expect(w.srv.acts()).toHaveLength(1);
+  });
 });

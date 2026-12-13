@@ -207,10 +207,45 @@ describe("threadhawk_open fixes", () => {
     });
   });
 
-  test("the product on screen is tried first, and a match in none of them asks for the product", async () => {
+  test("the product on screen is tried first", async () => {
     const w = world([makeCard()]);
     w.srv.other = [makeCard({ matchId: 77, threadId: 9 })];
-    const lost = await w.fake.callTool("threadhawk_open", { match: 5000 }, S);
-    expect(lost).toContain("Not done");
+    await show(w, S, 41, 7, { product: "otherthing" });
+    await w.fake.callTool("threadhawk_open", { match: 77 }, S);
+    const queues = w.srv.seen.filter((x) => x.path.startsWith("queue?"));
+    expect(queues[0]?.path).toContain("product=otherthing");
+  });
+
+  test("a match no product's queue lists asks for the product, and names them", async () => {
+    const w = world([makeCard()]);
+    w.srv.other = [makeCard({ matchId: 77, threadId: 9 })];
+    w.srv.intercept = (seen) =>
+      seen.path.startsWith("queue?")
+        ? new Response(
+            JSON.stringify({
+              product: "x",
+              status: "review",
+              sort: "priority",
+              venue: null,
+              cards: [],
+              venues: [],
+              truncated: false,
+            }),
+          )
+        : undefined;
+    const text = await w.fake.callTool("threadhawk_open", { match: 41 }, S);
+    expect(text).toContain("could not tell which product match 41 belongs to");
+    expect(text).toContain("Live Conquest (liveconquest)");
+    expect(text).toContain("Other Thing (otherthing)");
+  });
+
+  test("a failed queue read is the reason given, not 'say which'", async () => {
+    const w = world([makeCard()]);
+    w.srv.other = [makeCard({ matchId: 77, threadId: 9 })];
+    w.srv.intercept = (seen) =>
+      seen.path.startsWith("queue?") ? new Response("{}", { status: 401 }) : undefined;
+    const text = await w.fake.callTool("threadhawk_open", { match: 41 }, S);
+    expect(text).toContain("Not done:");
+    expect(text).not.toContain("could not tell which product");
   });
 });
