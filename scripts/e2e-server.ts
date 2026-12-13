@@ -40,6 +40,7 @@ const server = Bun.spawn(["bun", join(checkout, "apps/web-server/src/index.ts")]
     THREADHAWK_API_TOKEN: token,
     THREADHAWK_WEB_PORT: port,
   },
+  windowsHide: true,
   stdout: "inherit",
   stderr: "inherit",
 });
