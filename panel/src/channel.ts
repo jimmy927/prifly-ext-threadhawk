@@ -19,7 +19,21 @@ export class Channel {
     this.onHealth = onHealth;
   }
 
-  async request(path: string, init?: RequestInit): Promise<Reply> {
+  /** With `timeoutMs` the attempt is aborted then, and counts as a failed fetch (status 0). */
+  async request(path: string, init?: RequestInit, timeoutMs?: number): Promise<Reply> {
+    const abort = new AbortController();
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => abort.abort(), timeoutMs);
+    try {
+      return await this.settle(
+        path,
+        timeoutMs === undefined ? init : { ...init, signal: abort.signal },
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async settle(path: string, init?: RequestInit): Promise<Reply> {
     let res: Response;
     try {
       res = await this.fetchFn(`api/${path}`, init);
@@ -36,16 +50,20 @@ export class Channel {
     return { ok: true, data };
   }
 
-  get(path: string): Promise<Reply> {
-    return this.request(path, { cache: "no-store" });
+  get(path: string, timeoutMs?: number): Promise<Reply> {
+    return this.request(path, { cache: "no-store" }, timeoutMs);
   }
 
-  post(path: string, body: unknown, keepalive = false): Promise<Reply> {
-    return this.request(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      keepalive,
-    });
+  post(path: string, body: unknown, keepalive = false, timeoutMs?: number): Promise<Reply> {
+    return this.request(
+      path,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive,
+      },
+      timeoutMs,
+    );
   }
 }

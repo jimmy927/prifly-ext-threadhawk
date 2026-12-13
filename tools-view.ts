@@ -15,6 +15,7 @@ import {
   NO_CARD,
   NOT_DONE,
   readCard,
+  readProducts,
   resolveProduct,
   screenOf,
   tabWord,
@@ -90,9 +91,49 @@ function openOrder(
   return order;
 }
 
+/**
+ * The product a match belongs to, when only the match was given: the card carries none, so the queue of
+ * the card's own tab is read for each candidate, the product on screen first. A failure or "not found" is
+ * the answer to give.
+ */
+async function productOfMatch(env: Env, match: number): Promise<Got<string | undefined>> {
+  const card = await readCard(env, match);
+  if (!card.ok) return card;
+  const all = await readProducts(env);
+  if (!all.ok) return all;
+  const onScreen = screenOf(env)?.product;
+  const candidates = [...all.value].sort(
+    (a, b) => Number(b.id === onScreen) - Number(a.id === onScreen),
+  );
+  if (candidates.length === 1) return { ok: true, value: candidates[0]?.id };
+  for (const product of candidates) {
+    const path = `queue?${new URLSearchParams({ product: product.id, status: card.value.status })}`;
+    const got = await read(env.target, path, ApiQueue);
+    if (got.ok && got.data.cards.some((c) => c.matchId === match)) {
+      return { ok: true, value: product.id };
+    }
+  }
+  const names = candidates.map((p) => `${p.name} (${p.id})`).join(", ");
+  return {
+    ok: false,
+    text: `${NOT_DONE} I could not tell which product match ${match} belongs to: say it. The products: ${names}.`,
+  };
+}
+
+/** The product the session named, or the one a lone match belongs to; undefined: the default one. */
+async function namedProduct(
+  env: Env,
+  a: z.infer<typeof OpenArgs>,
+): Promise<Got<string | undefined>> {
+  if (a.product !== undefined || a.match === undefined) return { ok: true, value: a.product };
+  return await productOfMatch(env, a.match);
+}
+
 /** The order to send, after checking the product, venue and card the session named. */
 async function openingOf(env: Env, a: z.infer<typeof OpenArgs>): Promise<Got<Opening>> {
-  const product = await resolveProduct(env, a.product);
+  const named = await namedProduct(env, a);
+  if (!named.ok) return named;
+  const product = await resolveProduct(env, named.value);
   if (!product.ok) return product;
   const tab = a.tab ?? (a.match === undefined ? "review" : undefined);
   let venue: string | null = null;
@@ -117,9 +158,12 @@ export async function runOpen(env: Env, a: z.infer<typeof OpenArgs>): Promise<st
   if (!opening.ok) return opening.text;
   const { order, product, tab, venue, count } = opening.value;
   const alive = env.hawk.orders.alive(env.session);
-  env.hawk.orders.push(env.session, order);
+  const seq = env.hawk.orders.push(env.session, order);
+  if (!alive && !showView(env.api, env.session)) {
+    env.hawk.orders.drop(env.session, seq);
+    return `${NOT_DONE} prifly could not show the view.`;
+  }
   const held = alive && (screenOf(env)?.dirty ?? false);
-  if (!alive) showView(env.api, env.session);
   const counted = tab === undefined || count === undefined ? "" : ` ${countLine(tab, count)}`;
   if (held) {
     return `Sent to the page, but it holds unsaved text on the open reply, so it stays where it is: the person must save or discard that text first, then ask again.${counted}`;

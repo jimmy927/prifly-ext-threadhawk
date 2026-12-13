@@ -69,6 +69,8 @@ export type Intercept = (seen: Seen) => Response | "drop" | undefined;
 
 export type Fake = {
   cards: Map<number, Card>;
+  /** Cards of a second active product, `otherthing`, listed only when there are some. */
+  other: Card[];
   seen: Seen[];
   /** What was POSTed to /act. */
   acts: () => Seen[];
@@ -87,6 +89,7 @@ const VENUES = [{ id: "reddit-rts", name: "r/rts", source: "pipeline", n: 1 }];
 export function fakeServer(cards: Card[] = [makeCard()]): Fake {
   const state: Fake = {
     cards: new Map(cards.map((c) => [c.matchId, c])),
+    other: [],
     seen: [],
     acts: () => state.seen.filter((s) => s.method === "POST" && s.path === "act"),
     old: false,
@@ -137,11 +140,15 @@ function answer(state: Fake, seen: Seen): Response {
   if (route === "products") {
     const row = { id: "liveconquest", name: "Live Conquest", url: "https://lc", status: "active" };
     const withCounts = params.get("counts") === "1" && !state.old;
-    return json({ products: [withCounts ? { ...row, counts: counts(state) } : row] });
+    const second = { id: "otherthing", name: "Other Thing", url: "https://ot", status: "active" };
+    const rows = [withCounts ? { ...row, counts: counts(state) } : row];
+    if (state.other.length > 0) rows.push(second);
+    return json({ products: rows });
   }
   if (route === "queue") {
     const status = params.get("status") ?? "review";
-    const cs = [...state.cards.values()].filter((c) => c.status === status);
+    const own = params.get("product") === "otherthing" ? state.other : [...state.cards.values()];
+    const cs = own.filter((c) => c.status === status);
     return json({
       product: params.get("product"),
       status,
@@ -169,7 +176,8 @@ function answer(state: Fake, seen: Seen): Response {
 function newRoutes(state: Fake, route: string): Response {
   const match = /^match\/(\d+)$/.exec(route);
   if (match !== null) {
-    const card = state.cards.get(Number(match[1]));
+    const card =
+      state.cards.get(Number(match[1])) ?? state.other.find((c) => c.matchId === Number(match[1]));
     return card === undefined ? problem(`no match ${match[1]}`, 404) : json({ card });
   }
   if (route === "page") return json(state.page);

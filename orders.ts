@@ -25,8 +25,8 @@ export type PollAnswer = { epoch: string; seq: number; orders: Sequenced[] };
 /** How many orders a session's queue keeps, and how many sessions are kept. */
 export const QUEUE_LIMIT = 40;
 export const SESSION_LIMIT = 60;
-/** A page that polled this recently is on screen. */
-export const ALIVE_MS = 5000;
+/** A page that polled this recently is on screen (it polls every second). */
+export const ALIVE_MS = 2500;
 
 export type OnScreen = {
   product: string | null;
@@ -65,11 +65,19 @@ export class Orders {
     return q;
   }
 
-  push(session: string, order: Order): void {
+  /** Queues an order; its number, for `drop`. */
+  push(session: string, order: Order): number {
     const q = this.queue(session);
     q.seq += 1;
     q.items.push({ seq: q.seq, order });
     if (q.items.length > QUEUE_LIMIT) q.items.splice(0, q.items.length - QUEUE_LIMIT);
+    return q.seq;
+  }
+
+  /** Takes an order back out (the open could not be shown after all). */
+  drop(session: string, seq: number): void {
+    const q = this.queues.get(session);
+    if (q !== undefined) q.items = q.items.filter((each) => each.seq !== seq);
   }
 
   /** Whether a page of this session polled in the last few seconds. */
@@ -90,7 +98,8 @@ export class Orders {
       // Another epoch: the module restarted and its numbers began again, so the page missed none of these.
       const after = cursor.epoch === this.epoch ? cursor.seq : 0;
       const orders = q.items.filter((each) => each.seq > after);
-      q.acked = Math.max(q.acked, q.seq);
+      // The cursor is what the page says it has received: only that is acknowledged, never what is merely answered.
+      if (cursor.epoch === this.epoch) q.acked = Math.max(q.acked, after);
       return { epoch: this.epoch, seq: q.seq, orders };
     }
     const pending = q.items.filter((each) => each.seq > q.acked);
@@ -99,7 +108,7 @@ export class Orders {
       const back = this.returnOrder(session);
       if (back !== null) orders.unshift({ seq: q.seq, order: back });
     }
-    q.acked = q.seq;
+    // Not acknowledged yet: the page's next poll, with its cursor, does that. A frame that dies first loses nothing.
     return { epoch: this.epoch, seq: q.seq, orders };
   }
 

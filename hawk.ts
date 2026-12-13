@@ -63,6 +63,11 @@ export class Hawk {
     this.orders.push(session, { kind: "writing", matchId: null });
   }
 
+  /** The person saved this card in the page: the session is no longer writing it. */
+  savedInPage(session: string, matchId: number): void {
+    if (this.writing.get(session)?.matchId === matchId) this.clearWriting(session);
+  }
+
   /** The card on screen changed: a mark for another card ends. */
   screenMoved(session: string, matchId: number | null): void {
     const was = this.writing.get(session);

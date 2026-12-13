@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ALIVE_MS } from "../orders";
 import { ALL_FEATURES } from "./fake-api";
 import { makeCard } from "./fake-server";
 import { cleanUp, pager, show, world } from "./world";
@@ -16,11 +17,12 @@ describe("threadhawk_open", () => {
     expect(text).toContain("On screen: Live Conquest, to review.");
     expect(w.fake.viewShown).toEqual([{ sessionId: S, viewId: "queue", params: {} }]);
     // The fresh page gets the open exactly once.
-    const first = await poll(w);
+    const next = pager(w, S);
+    const first = await next();
     expect(first.orders.map((o) => o.order)).toEqual([
       { kind: "open", product: "liveconquest", tab: "review" },
     ]);
-    expect((await poll(w)).orders).toEqual([]);
+    expect((await next()).orders).toEqual([]);
   });
 
   test("a page that is up gets an order and the view is not shown again", async () => {
@@ -177,5 +179,38 @@ describe("threadhawk_thread", () => {
       kind: "writing",
       matchId: null,
     });
+  });
+});
+
+describe("threadhawk_open fixes", () => {
+  test("ALIVE_MS is about two and a half seconds", () => {
+    expect(ALIVE_MS).toBe(2500);
+  });
+
+  test("when prifly cannot show the view the answer says so and the order is taken back", async () => {
+    const w = world([makeCard()], { showThrows: true });
+    const text = await w.fake.callTool("threadhawk_open", { product: "live conquest" }, S);
+    expect(text).toBe("Not done: prifly could not show the view.");
+    expect((await poll(w)).orders).toEqual([]);
+  });
+
+  test("with only a match and several products the one holding the card is found", async () => {
+    const w = world([makeCard()]);
+    w.srv.other = [makeCard({ matchId: 77, threadId: 9, product: "otherthing" })];
+    const text = await w.fake.callTool("threadhawk_open", { match: 77 }, S);
+    expect(text).not.toContain("Not done");
+    const first = await poll(w);
+    expect(first.orders.map((o) => o.order)[0]).toMatchObject({
+      kind: "open",
+      product: "otherthing",
+      matchId: 77,
+    });
+  });
+
+  test("the product on screen is tried first, and a match in none of them asks for the product", async () => {
+    const w = world([makeCard()]);
+    w.srv.other = [makeCard({ matchId: 77, threadId: 9 })];
+    const lost = await w.fake.callTool("threadhawk_open", { match: 5000 }, S);
+    expect(lost).toContain("Not done");
   });
 });

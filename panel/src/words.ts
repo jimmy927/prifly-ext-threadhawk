@@ -4,7 +4,15 @@
  * is down), as plain data and an HTML string, so a test can read each one.
  */
 
-export type ProblemKind = "unreachable" | "notSetUp" | "token" | "off" | "tooOld" | "server";
+export type ProblemKind =
+  | "unreachable"
+  | "notSetUp"
+  | "token"
+  | "off"
+  | "tooOld"
+  | "server"
+  | "refused"
+  | "notFound";
 
 /** A problem as the module's `api/bundle` answers it. */
 export type Problem = { kind: ProblemKind; message: string };
@@ -71,10 +79,11 @@ export function wordsFor(shell: Shell): Words {
         again: true,
         retryMs: SLOW_RETRY_MS,
       };
-    case "server":
+    default:
+      // "server", "refused", "notFound" and any kind a newer extension may send.
       return {
         title: "Threadhawk could not answer",
-        text: sentence(message),
+        text: sentence(message || "the server gave no reason"),
         again: true,
         retryMs: SLOW_RETRY_MS,
       };
@@ -98,7 +107,7 @@ export function renderNote(shell: Shell): string {
   const again = words.again
     ? '<button type="button" id="th-retry" data-act="retry">Try again</button>'
     : "";
-  return `<div class="note" id="th-note" data-state="${shell.state === "stopped" ? "stopped" : shell.problem.kind}" role="alert"><h1>${escapeHtml(words.title)}</h1><p>${escapeHtml(words.text)}</p>${again}</div>`;
+  return `<div class="note" id="th-note" data-state="${shell.state === "stopped" ? "stopped" : escapeHtml(String(shell.problem.kind))}" role="alert"><h1>${escapeHtml(words.title)}</h1><p>${escapeHtml(words.text)}</p>${again}</div>`;
 }
 
 export const STOPPED_BAR =
@@ -114,4 +123,26 @@ export function renderBar(kind: "stopped" | "newer" | "none"): string {
     return `<div class="bar" id="th-bar-newer" role="status"><span>${escapeHtml(NEWER_BAR)}</span><button type="button" id="th-reload" data-act="reload">Reload</button></div>`;
   }
   return "";
+}
+
+export type Bars = { stopped: boolean; newer: boolean };
+
+/** The bars' HTML for the state; nothing while the page is not mounted. */
+export function barsHtml(bars: Bars, mounted: boolean): string {
+  return [
+    mounted && bars.stopped ? renderBar("stopped") : "",
+    mounted && bars.newer ? renderBar("newer") : "",
+  ].join("");
+}
+
+/** Writes only when the HTML changed, so a button in it is not remade on every poll. */
+export class Painter {
+  private last: string | null = null;
+
+  paint(html: string, write: (html: string) => void): boolean {
+    if (html === this.last) return false;
+    this.last = html;
+    write(html);
+    return true;
+  }
 }

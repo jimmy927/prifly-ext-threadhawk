@@ -8,7 +8,7 @@
  *   screen (POST)            what the page shows now
  *   get (POST {path})        a GET of Threadhawk's API, on the allowlist
  *   act (POST {body})        the one write
- *   unsaved/load, unsaved/save (POST)   text the person typed and has not saved
+ *   unsaved/load (GET), unsaved/save (POST)   text the person typed and has not saved
  *
  * The token is added here and goes nowhere else: not to the page, not into a log.
  */
@@ -119,6 +119,7 @@ export async function route(hawk: Hawk, request: PanelRequest): Promise<unknown>
       const act = actBodyOf(body["body"]);
       if (act === null) return refused("that is not an action Threadhawk takes");
       const answer = await bridge(hawk, "POST", "act", act);
+      if (act.action === "save" && answer.status === 200) hawk.savedInPage(session, act.matchId);
       hawk.chip.soon();
       return answer;
     }

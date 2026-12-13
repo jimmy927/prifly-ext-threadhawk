@@ -6,7 +6,16 @@ class Channel {
     this.fetchFn = fetchFn;
     this.onHealth = onHealth;
   }
-  async request(path, init) {
+  async request(path, init, timeoutMs) {
+    const abort = new AbortController;
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => abort.abort(), timeoutMs);
+    try {
+      return await this.settle(path, timeoutMs === undefined ? init : { ...init, signal: abort.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async settle(path, init) {
     let res;
     try {
       res = await this.fetchFn(`api/${path}`, init);
@@ -24,16 +33,16 @@ class Channel {
     this.onHealth(true);
     return { ok: true, data };
   }
-  get(path) {
-    return this.request(path, { cache: "no-store" });
+  get(path, timeoutMs) {
+    return this.request(path, { cache: "no-store" }, timeoutMs);
   }
-  post(path, body, keepalive = false) {
+  post(path, body, keepalive = false, timeoutMs) {
     return this.request(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       keepalive
-    });
+    }, timeoutMs);
   }
 }
 
@@ -53,6 +62,12 @@ function makeHost(channel, sync, hooks) {
   const listeners = new Set;
   const early = [];
   let sending = Promise.resolve();
+  let latest = null;
+  const report = (screen) => {
+    sending = sending.then(() => channel.post("screen", screen)).catch(() => {
+      return;
+    });
+  };
   return {
     async get(path) {
       const reply = await channel.post("get", { path });
@@ -69,15 +84,18 @@ function makeHost(channel, sync, hooks) {
     },
     onScreen(screen) {
       hooks.seen(screen);
-      sending = sending.then(() => channel.post("screen", screen)).catch(() => {
-        return;
-      });
+      latest = screen;
+      report(screen);
     },
     onOrder(listener) {
       listeners.add(listener);
       for (const order of early.splice(0))
         listener(order);
       return () => void listeners.delete(listener);
+    },
+    resend() {
+      if (latest !== null)
+        report(latest);
     },
     loadUnsaved: () => sync.load(),
     saveUnsaved: (matchId, kept) => sync.save(matchId, kept),
@@ -101,7 +119,11 @@ class Poller {
   channel;
   deliver;
   timers;
-  constructor(channel, deliver, timers) {
+  onRestart;
+  constructor(channel, deliver, timers, onRestart = () => {
+    return;
+  }) {
+    this.onRestart = onRestart;
     this.channel = channel;
     this.deliver = deliver;
     this.timers = timers;
@@ -125,7 +147,10 @@ class Poller {
     const r = data;
     if (typeof r.epoch !== "string" || typeof r.seq !== "number")
       return;
+    const restarted = this.cursor !== null && this.cursor.epoch !== r.epoch;
     this.cursor = { epoch: r.epoch, after: r.seq };
+    if (restarted)
+      this.onRestart();
     for (const each of Array.isArray(r.orders) ? r.orders : []) {
       const order = each?.order;
       if (order !== undefined)
@@ -179,18 +204,37 @@ function mayReloadByItself(t) {
 // panel/src/unsaved.ts
 var KEEPALIVE_BYTES = 60000;
 var bytesOf = (text) => new TextEncoder().encode(text).length;
+var SAVE_TIMEOUT_MS = 2500;
+var LOAD_BUDGET_MS = 1800;
+var LOAD_TRY_MS = 600;
+var LOAD_PAUSE_MS = 100;
+var SLOW = {
+  save: SAVE_TIMEOUT_MS,
+  budget: LOAD_BUDGET_MS,
+  attempt: LOAD_TRY_MS,
+  pause: LOAD_PAUSE_MS
+};
+var sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 class UnsavedSync {
   last = 0;
   inFlight = 0;
   channel;
   now;
-  constructor(channel, now = Date.now) {
+  times;
+  constructor(channel, now = Date.now, times = SLOW) {
     this.channel = channel;
     this.now = now;
+    this.times = times;
   }
   async load() {
-    const reply = await this.channel.get("unsaved/load");
+    const t = this.times;
+    const started = Date.now();
+    let reply = await this.channel.get("unsaved/load", t.attempt);
+    while (!reply.ok && Date.now() - started + t.pause + t.attempt <= t.budget) {
+      await sleep(t.pause);
+      reply = await this.channel.get("unsaved/load", t.attempt);
+    }
     if (!reply.ok)
       throw new Error("The extension did not answer, so unsaved text could not be read.");
     const data = reply.data;
@@ -215,13 +259,13 @@ class UnsavedSync {
     if (fits) {
       this.inFlight += size;
       try {
-        reply = await this.channel.post("unsaved/save", body, true);
+        reply = await this.channel.post("unsaved/save", body, true, this.times.save);
       } finally {
         this.inFlight -= size;
       }
     }
     if (reply === null || !reply.ok && reply.status === 0) {
-      reply = await this.channel.post("unsaved/save", body, false);
+      reply = await this.channel.post("unsaved/save", body, false, this.times.save);
     }
     if (!reply.ok)
       throw new Error("The extension did not keep the text.");
@@ -284,10 +328,10 @@ function wordsFor(shell) {
         again: true,
         retryMs: SLOW_RETRY_MS
       };
-    case "server":
+    default:
       return {
         title: "Threadhawk could not answer",
-        text: sentence(message),
+        text: sentence(message || "the server gave no reason"),
         again: true,
         retryMs: SLOW_RETRY_MS
       };
@@ -302,7 +346,7 @@ function renderNote(shell) {
     return `<p class="loading" id="th-loading" role="status">${escapeHtml(words.title)}</p>`;
   }
   const again = words.again ? '<button type="button" id="th-retry" data-act="retry">Try again</button>' : "";
-  return `<div class="note" id="th-note" data-state="${shell.state === "stopped" ? "stopped" : shell.problem.kind}" role="alert"><h1>${escapeHtml(words.title)}</h1><p>${escapeHtml(words.text)}</p>${again}</div>`;
+  return `<div class="note" id="th-note" data-state="${shell.state === "stopped" ? "stopped" : escapeHtml(String(shell.problem.kind))}" role="alert"><h1>${escapeHtml(words.title)}</h1><p>${escapeHtml(words.text)}</p>${again}</div>`;
 }
 var STOPPED_BAR = "Threadhawk's extension is not answering. What you see may be old; it comes back by itself.";
 var NEWER_BAR = "A new version of this page is ready";
@@ -314,6 +358,23 @@ function renderBar(kind) {
     return `<div class="bar" id="th-bar-newer" role="status"><span>${escapeHtml(NEWER_BAR)}</span><button type="button" id="th-reload" data-act="reload">Reload</button></div>`;
   }
   return "";
+}
+function barsHtml(bars, mounted) {
+  return [
+    mounted && bars.stopped ? renderBar("stopped") : "",
+    mounted && bars.newer ? renderBar("newer") : ""
+  ].join("");
+}
+
+class Painter {
+  last = null;
+  paint(html, write) {
+    if (html === this.last)
+      return false;
+    this.last = html;
+    write(html);
+    return true;
+  }
 }
 
 // panel/src/main.ts
@@ -333,16 +394,16 @@ function followLook() {
     document.documentElement.classList.toggle("dark", data.dark);
   });
 }
+var painter = new Painter;
 function drawBars(bars, mounted) {
-  const parts = [
-    mounted && bars.stopped ? renderBar("stopped") : "",
-    mounted && bars.newer ? renderBar("newer") : ""
-  ];
-  $("bars").innerHTML = parts.join("");
+  painter.paint(barsHtml(bars, mounted), (html) => {
+    $("bars").innerHTML = html;
+  });
 }
 
 class ShellApp {
   mounted = false;
+  loading = false;
   version = "";
   pendingNewer = false;
   retry = null;
@@ -358,7 +419,12 @@ class ShellApp {
     set: (fn, ms) => window.setTimeout(fn, ms),
     clear: (h) => window.clearTimeout(h),
     visible: () => document.visibilityState === "visible"
-  });
+  }, () => this.restarted());
+  restarted() {
+    this.host.resend();
+    this.host.deliver({ kind: "writing", matchId: null });
+    this.host.deliver({ kind: "changed" });
+  }
   health(up) {
     this.bars.stopped = !up;
     drawBars(this.bars, this.mounted);
@@ -383,6 +449,16 @@ class ShellApp {
       this.retry = window.setTimeout(() => void this.load(), ms);
   }
   async load() {
+    if (this.loading || this.mounted)
+      return;
+    this.loading = true;
+    try {
+      await this.loadOnce();
+    } finally {
+      this.loading = false;
+    }
+  }
+  async loadOnce() {
     const reply = await this.channel.get("bundle");
     if (!reply.ok)
       return this.show({ state: "stopped" });

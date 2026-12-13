@@ -25,8 +25,15 @@ export class Poller {
   private readonly channel: Channel;
   private readonly deliver: (order: unknown) => void;
   private readonly timers: Timers;
+  private readonly onRestart: () => void;
 
-  constructor(channel: Channel, deliver: (order: unknown) => void, timers: Timers) {
+  constructor(
+    channel: Channel,
+    deliver: (order: unknown) => void,
+    timers: Timers,
+    onRestart: () => void = () => undefined,
+  ) {
+    this.onRestart = onRestart;
     this.channel = channel;
     this.deliver = deliver;
     this.timers = timers;
@@ -52,7 +59,9 @@ export class Poller {
     if (typeof data !== "object" || data === null) return;
     const r = data as { epoch?: unknown; seq?: unknown; orders?: unknown };
     if (typeof r.epoch !== "string" || typeof r.seq !== "number") return;
+    const restarted = this.cursor !== null && this.cursor.epoch !== r.epoch;
     this.cursor = { epoch: r.epoch, after: r.seq };
+    if (restarted) this.onRestart();
     for (const each of Array.isArray(r.orders) ? r.orders : []) {
       const order = (each as { order?: unknown } | null)?.order;
       if (order !== undefined) this.deliver(order);

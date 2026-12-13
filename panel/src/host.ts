@@ -46,11 +46,17 @@ export function makeHost(
 ): PluginHost & {
   /** An order arrived: given to every listener, or kept until there is one. */
   deliver(order: unknown): void;
+  /** Tells the extension again what is on screen (after it restarted and forgot). */
+  resend(): void;
 } {
   const listeners = new Set<(order: unknown) => void>();
   const early: unknown[] = [];
   // What is on screen is sent one call after another, so an older report never lands last.
   let sending: Promise<unknown> = Promise.resolve();
+  let latest: unknown = null;
+  const report = (screen: unknown) => {
+    sending = sending.then(() => channel.post("screen", screen)).catch(() => undefined);
+  };
   return {
     async get(path) {
       const reply = await channel.post("get", { path });
@@ -66,12 +72,16 @@ export function makeHost(
     },
     onScreen(screen) {
       hooks.seen(screen);
-      sending = sending.then(() => channel.post("screen", screen)).catch(() => undefined);
+      latest = screen;
+      report(screen);
     },
     onOrder(listener) {
       listeners.add(listener);
       for (const order of early.splice(0)) listener(order);
       return () => void listeners.delete(listener);
+    },
+    resend() {
+      if (latest !== null) report(latest);
     },
     loadUnsaved: () => sync.load(),
     saveUnsaved: (matchId, kept) => sync.save(matchId, kept),

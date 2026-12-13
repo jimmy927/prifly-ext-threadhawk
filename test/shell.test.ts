@@ -6,7 +6,7 @@ import { Channel } from "../panel/src/channel";
 import { makeHost, quoteMessage } from "../panel/src/host";
 import { POLL_MS, Poller, type Timers } from "../panel/src/poll";
 import { mayReloadByItself, newTracker, observe } from "../panel/src/reload";
-import { UnsavedSync } from "../panel/src/unsaved";
+import { LOAD_BUDGET_MS, SAVE_TIMEOUT_MS, UnsavedSync } from "../panel/src/unsaved";
 import {
   NEWER_BAR,
   renderBar,
@@ -53,6 +53,9 @@ describe("every state the shell draws itself", () => {
       "Threadhawk could not answer",
       true,
     ],
+    ["refused", problem("refused", "text too long"), "Threadhawk could not answer", true],
+    ["notFound", problem("notFound", "no such thing"), "Threadhawk could not answer", true],
+    ["an unknown kind", problem("brandNew", "odd"), "Threadhawk could not answer", true],
     ["tooOld", problem("tooOld"), "This Threadhawk cannot save yet", true],
     ["stopped", { state: "stopped" }, "Threadhawk's extension is stopped", true],
   ];
@@ -224,12 +227,28 @@ describe("the poll", () => {
       () => undefined,
     );
     const handles: (() => void)[] = [];
+    const delays: number[] = [];
+    const state = { visible: true };
     const timers: Timers = {
-      set: (fn: () => void, _ms: number) => void handles.push(fn),
-      clear: () => undefined,
-      visible: () => true,
+      set: (fn: () => void, ms: number) => {
+        delays.push(ms);
+        handles.push(fn);
+        return fn;
+      },
+      clear: (handle: unknown) => {
+        const at = handles.indexOf(handle as () => void);
+        if (at >= 0) handles.splice(at, 1);
+      },
+      visible: () => state.visible,
     };
-    return { urls, got, poller: new Poller(channel, (o) => void got.push(o), timers), handles };
+    const restarts: number[] = [];
+    const poller = new Poller(
+      channel,
+      (o) => void got.push(o),
+      timers,
+      () => restarts.push(1),
+    );
+    return { urls, got, poller, handles, delays, state, restarts };
   }
 
   test("a fresh page asks with no cursor; the next asks with the one it was given", async () => {
@@ -249,6 +268,53 @@ describe("the poll", () => {
     expect(urls).toHaveLength(2);
     await poller.once();
     expect(urls[2]).toBe("api/orders?epoch=e1&after=3");
+  });
+
+  test("it schedules the next poll POLL_MS later, and stop removes what is scheduled", async () => {
+    const { urls, handles, delays, poller } = setup([]);
+    poller.start();
+    await Bun.sleep(5);
+    expect(delays).toEqual([POLL_MS]);
+    expect(handles).toHaveLength(1);
+    poller.stop();
+    expect(handles).toHaveLength(0);
+    await Bun.sleep(5);
+    expect(urls).toHaveLength(1);
+  });
+
+  test("stop during a poll schedules nothing and asks for nothing more", async () => {
+    const { urls, handles, poller } = setup([]);
+    poller.start();
+    poller.stop();
+    await Bun.sleep(10);
+    expect(handles).toHaveLength(0);
+    expect(urls).toHaveLength(1);
+  });
+
+  test("a hidden page asks for nothing but keeps the clock, and asks again when visible", async () => {
+    const { urls, handles, state, poller } = setup([]);
+    state.visible = false;
+    poller.start();
+    await Bun.sleep(5);
+    expect(urls).toHaveLength(0);
+    expect(handles).toHaveLength(1);
+    state.visible = true;
+    handles.pop()?.();
+    await Bun.sleep(5);
+    expect(urls).toHaveLength(1);
+  });
+
+  test("a changed epoch (the extension restarted) calls onRestart once, the first poll does not", async () => {
+    const { restarts, poller } = setup([
+      { epoch: "e1", seq: 1, orders: [] },
+      { epoch: "e1", seq: 1, orders: [] },
+      { epoch: "e2", seq: 0, orders: [] },
+    ]);
+    await poller.once();
+    await poller.once();
+    expect(restarts).toHaveLength(0);
+    await poller.once();
+    expect(restarts).toHaveLength(1);
   });
 
   test("while visible it polls about once a second, and stops when stopped", async () => {
@@ -355,5 +421,57 @@ describe("unsaved text sent from the page", () => {
     await expect(new UnsavedSync(no).save(1, { text: "a", seen: null })).rejects.toThrow(
       "no state",
     );
+  });
+  /** A fetch that never answers until its signal aborts, and counts its attempts. */
+  function hanging(answerAfter = Infinity) {
+    const seen: { signal: boolean; at: number }[] = [];
+    const channel = new Channel(
+      (_url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          seen.push({ signal: init?.signal instanceof AbortSignal, at: seen.length });
+          if (seen.length > answerAfter) {
+            resolve(new Response(JSON.stringify({ ok: true, entries: [] })));
+            return;
+          }
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("x", "AbortError")),
+          );
+        }),
+      () => undefined,
+    );
+    return { seen, channel };
+  }
+  const quick = { save: 30, budget: 200, attempt: 40, pause: 5 };
+
+  test("a save that never answers is aborted and rejects, so the next save of the card is not blocked", async () => {
+    const { seen, channel } = hanging();
+    const sync = new UnsavedSync(channel, () => 1_000, quick);
+    const started = Date.now();
+    await expect(sync.save(1, { text: "a", seen: null })).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(seen.every((a) => a.signal)).toBe(true);
+    // A second call settles too.
+    await expect(sync.save(1, { text: "b", seen: null })).rejects.toThrow();
+  });
+
+  test("a load that fails is tried again briefly, then answers when the extension is back", async () => {
+    const { seen, channel } = hanging(2);
+    const sync = new UnsavedSync(channel, () => 1_000, quick);
+    expect(await sync.load()).toEqual([]);
+    expect(seen.length).toBe(3);
+  });
+
+  test("a load that never answers rejects within its budget", async () => {
+    const { seen, channel } = hanging();
+    const sync = new UnsavedSync(channel, () => 1_000, quick);
+    const started = Date.now();
+    await expect(sync.load()).rejects.toThrow("did not answer");
+    expect(Date.now() - started).toBeLessThan(quick.budget + 100);
+    expect(seen.length).toBeGreaterThan(1);
+  });
+
+  test("the real budget fits inside the two seconds the page waits", () => {
+    expect(LOAD_BUDGET_MS).toBeLessThanOrEqual(1800);
+    expect(SAVE_TIMEOUT_MS).toBeLessThanOrEqual(5000);
   });
 });

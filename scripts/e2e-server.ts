@@ -24,7 +24,7 @@ if (checkout === undefined || port === undefined || tokenFile === undefined) {
 const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
   b.toString(16).padStart(2, "0"),
 ).join("");
-writeFileSync(tokenFile, token);
+writeFileSync(tokenFile, token, { mode: 0o600 });
 chmodSync(tokenFile, 0o600);
 
 const ledger = (await import(join(checkout, "apps/web-server/src/test-ledger.ts"))) as {

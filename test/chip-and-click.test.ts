@@ -81,10 +81,45 @@ describe("the status chip", () => {
     const w = world([makeCard()], { chipAtStart: true });
     await Bun.sleep(30);
     expect(w.srv.seen.some((s) => s.path === "products?counts=1")).toBe(true);
+    // A settings change refreshes the chip again.
+    const before = w.srv.seen.filter((x) => x.path === "products?counts=1").length;
+    w.fake.fireSettings();
+    await Bun.sleep(30);
+    expect(w.srv.seen.filter((x) => x.path === "products?counts=1").length).toBeGreaterThan(before);
     w.fake.stop();
     const count = w.srv.seen.length;
     await Bun.sleep(30);
     expect(w.srv.seen.length).toBe(count);
+  });
+
+  test("stopping clears the first-draw timer and the interval", async () => {
+    const cleared: unknown[] = [];
+    const realClearTimeout = globalThis.clearTimeout;
+    const realClearInterval = globalThis.clearInterval;
+    globalThis.clearTimeout = ((h: never) => {
+      cleared.push(h);
+      realClearTimeout(h);
+    }) as typeof clearTimeout;
+    globalThis.clearInterval = ((h: never) => {
+      cleared.push(h);
+      realClearInterval(h);
+    }) as typeof clearInterval;
+    try {
+      const w = world([makeCard()], { chipAtStart: true });
+      w.fake.stop();
+    } finally {
+      globalThis.clearTimeout = realClearTimeout;
+      globalThis.clearInterval = realClearInterval;
+    }
+    expect(cleared.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a 2xx answer that does not parse is worded as not understood", async () => {
+    const w = world();
+    w.srv.intercept = (seen) =>
+      seen.path.startsWith("products") ? new Response(JSON.stringify({ nope: 1 })) : undefined;
+    await refreshChip();
+    expect(JSON.stringify(w.fake.shown.at(-1))).toContain("not understood");
   });
 });
 

@@ -41,7 +41,12 @@ export async function call(
 ): Promise<Answer> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (target.token !== null) headers["authorization"] = `Bearer ${target.token}`;
-  const init: RequestInit = { method, headers, redirect: "manual" };
+  const init: RequestInit = {
+    method,
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(30_000),
+  };
   if (json !== undefined) {
     headers["content-type"] = "application/json";
     init.body = JSON.stringify(json);
@@ -184,7 +189,10 @@ export async function postAct(target: Target, body: ActBody): Promise<ActResult>
       unknown: true,
     };
   }
-  return { ok: false, problem: problemOf(target, answer), unknown: answer.status === 0 };
+  const problem = problemOf(target, answer);
+  // No answer, or a gateway's 5xx that is not Threadhawk's own sentence: the write may have been done.
+  const gateway = answer.status >= 500 && !ApiProblem.safeParse(answer.body).success;
+  return { ok: false, problem, unknown: answer.status === 0 || gateway };
 }
 
 export const getProducts = (t: Target) => apiGet(t, "products", ApiProducts);

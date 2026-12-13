@@ -20,6 +20,8 @@ import { activate, panel } from "../index";
 export type Shown = { bySession: Record<string, Decoration[]>; statusBar: Decoration[] };
 
 export type FakeOptions = {
+  /** prifly refuses to show the session view (the call throws). */
+  showThrows?: boolean;
   settings?: Record<string, unknown>;
   secrets?: Record<string, string>;
   /** The token of the vault entry `threadhawk-api`; null is no entry. */
@@ -71,6 +73,8 @@ export type FakeApi = {
     path: string,
     init?: { query?: Record<string, string>; body?: unknown },
   ) => Promise<unknown>;
+  /** Calls what the extension gave `onSettings`, as prifly does when a setting changes. */
+  fireSettings: () => void;
   stop: () => void;
 };
 
@@ -89,6 +93,7 @@ export function fakeApi(options: FakeOptions = {}): FakeApi {
   const secrets = new Map(Object.entries(options.secrets ?? {}));
   const documents = options.documents ?? new Map<string, unknown>();
   const vaultReads: string[] = [];
+  const settingsCallbacks: (() => void)[] = [];
   const logs: string[] = [];
   const confirms: ConfirmSpec[] = [];
   const shown: Shown[] = [];
@@ -123,7 +128,7 @@ export function fakeApi(options: FakeOptions = {}): FakeApi {
       void logs.push(`${event} ${JSON.stringify(fields ?? {})}`),
     show: (bySession: Record<string, Decoration[]>, statusBar: Decoration[]) =>
       void shown.push({ bySession, statusBar }),
-    onSettings: () => undefined,
+    onSettings: (fn: () => void) => void settingsCallbacks.push(fn),
     sessions: () => sessions,
     session: (id: string) => sessions.find((each) => each.id === id) ?? null,
     folder: "/x",
@@ -150,8 +155,14 @@ export function fakeApi(options: FakeOptions = {}): FakeApi {
     };
   }
   if (features.includes("session-views")) {
-    api["showSessionView"] = (sessionId: string, viewId: string, params: Record<string, string>) =>
-      void viewShown.push({ sessionId, viewId, params });
+    api["showSessionView"] = (
+      sessionId: string,
+      viewId: string,
+      params: Record<string, string>,
+    ) => {
+      if (options.showThrows === true) throw new Error("no frame");
+      viewShown.push({ sessionId, viewId, params });
+    };
   }
   if (features.includes("open-session"))
     api["openSession"] = (id: string) => void openedSessions.push(id);
@@ -200,6 +211,9 @@ export function fakeApi(options: FakeOptions = {}): FakeApi {
     startedSessions,
     sessions,
     page,
+    fireSettings: () => {
+      for (const fn of settingsCallbacks) fn();
+    },
     stop,
   };
 }

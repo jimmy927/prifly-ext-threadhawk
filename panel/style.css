@@ -1,98 +1,122 @@
-/* The shell's own css: its states and bars. Threadhawk's page brings its own. */
+/*
+ * The shell's own css: its states and bars. Threadhawk's page brings its own
+ * tokens (--muted, --card, --border …), so every variable here is prefixed
+ * --th-shell-, and no rule here reaches the page: the colours and font apply
+ * to #shell and #bars only, and the page fills what is left of the frame.
+ */
 :root {
-  --bg: #fafafa;
-  --fg: #1c1c22;
-  --muted: #5d5d6b;
-  --card: #ffffff;
-  --border: #d9d9e0;
-  --accent: #3b3a8f;
-  --accent-fg: #ffffff;
-  --bar: #fff4d6;
-  --bar-fg: #4a3b00;
-  color-scheme: light;
+  --th-shell-bg: #fafafa;
+  --th-shell-fg: #1c1c22;
+  --th-shell-muted: #5d5d6b;
+  --th-shell-card: #ffffff;
+  --th-shell-border: #d9d9e0;
+  --th-shell-bar: #fff4d6;
+  --th-shell-bar-fg: #4a3b00;
 }
 :root.dark {
-  --bg: #17171c;
-  --fg: #ececf1;
-  --muted: #a3a3b2;
-  --card: #1f1f27;
-  --border: #34343f;
-  --accent: #8f8ef0;
-  --accent-fg: #14141a;
-  --bar: #3a3220;
-  --bar-fg: #f3e3b0;
-  color-scheme: dark;
+  --th-shell-bg: #17171c;
+  --th-shell-fg: #ececf1;
+  --th-shell-muted: #a3a3b2;
+  --th-shell-card: #1f1f27;
+  --th-shell-border: #34343f;
+  --th-shell-bar: #3a3220;
+  --th-shell-bar-fg: #f3e3b0;
 }
+/* The height chain: the document never scrolls, the page has its own scroller. */
 html,
 body {
+  height: 100%;
   margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font: 14px / 1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+#bars {
+  flex: none;
+}
+#shell {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--th-shell-bg);
+  color: var(--th-shell-fg);
+  font:
+    14px / 1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
 }
 #page {
-  min-height: 100vh;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
-.note {
+#page[hidden],
+#shell[hidden] {
+  display: none;
+}
+#shell .note {
   margin: 16px;
   padding: 14px 16px;
-  background: var(--card);
-  border: 1px solid var(--border);
+  background: var(--th-shell-card);
+  border: 1px solid var(--th-shell-border);
   border-radius: 10px;
   text-align: left;
   max-width: 560px;
 }
-.note h1 {
+#shell .note h1 {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 600;
 }
-.note p {
+#shell .note p {
   margin: 0;
-  color: var(--fg);
 }
-.note button,
-.bar button {
+#shell .note button,
+#bars .bar button {
   margin-top: 12px;
   padding: 5px 12px;
   font: inherit;
-  color: var(--fg);
+  color: inherit;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--th-shell-border);
   border-radius: 6px;
   cursor: pointer;
 }
-.note button:hover,
-.bar button:hover {
-  background: var(--border);
+#shell .note button:hover,
+#bars .bar button:hover {
+  background: var(--th-shell-border);
 }
-.loading {
+#shell .loading {
   margin: 16px;
-  color: var(--muted);
+  color: var(--th-shell-muted);
 }
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
+#bars .bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   padding: 6px 16px;
-  font-size: 12.5px;
+  font:
+    12.5px / 1.4 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
   text-align: left;
-  background: var(--bar);
-  color: var(--bar-fg);
-  border-bottom: 1px solid var(--border);
+  background: var(--th-shell-bar);
+  color: var(--th-shell-bar-fg);
+  border-bottom: 1px solid var(--th-shell-border);
 }
-.bar button {
+#bars .bar button {
   margin: 0;
   padding: 2px 10px;
-  color: var(--bar-fg);
   border-color: currentColor;
 }
 @media (max-width: 460px) {
-  .note {
+  #shell .note {
     margin: 10px;
   }
 }

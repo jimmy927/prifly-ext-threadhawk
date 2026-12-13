@@ -215,9 +215,16 @@ describe("orders", () => {
     expect(
       (fresh as { orders: { order: Record<string, unknown> }[] }).orders[0]?.order,
     ).toMatchObject({ kind: "open", product: "liveconquest", tab: "approved", matchId: 41 });
-    // Another reload: nothing pending any more, only the way back.
+    // Not answered yet (the page has not polled again): a reload gets them again.
     const again = (await live.fake.page(S, "orders")) as { orders: { order: { kind: string } }[] };
-    expect(again.orders.map((o) => o.order.kind)).toEqual(["open"]);
+    expect(again.orders.map((o) => o.order.kind)).toEqual(["open", "changed"]);
+    // Once a page polls on with its cursor the orders count as delivered.
+    const next = pager(live, S);
+    const first = await next();
+    await next();
+    const later = (await live.fake.page(S, "orders")) as { orders: { order: { kind: string } }[] };
+    expect(first.orders.length).toBeGreaterThan(0);
+    expect(later.orders.map((o) => o.order.kind)).toEqual(["open"]);
   });
 
   test("a pending open is not doubled by the way back", async () => {
@@ -263,5 +270,36 @@ describe("orders", () => {
     await w.fake.page(S, "orders");
     await w.fake.page(S, "orders", { query: { epoch: "x", after: "3" } });
     expect(w.srv.seen).toEqual([]);
+  });
+});
+
+describe("orders are delivered when answered, not when received", () => {
+  test("a page with a cursor gets each order exactly once, and a page that dies before polling again gets it again", async () => {
+    const w = world();
+    await show(w, S, 41, 7);
+    await w.fake.callTool("threadhawk_open", { tab: "posted" }, S);
+    const a = pager(w, S);
+    const first = await a();
+    expect(first.orders.map((o) => o.order["tab"])).toContain("posted");
+    expect((await a()).orders).toEqual([]);
+    // The next poll with the cursor has acknowledged them: a reload sees only the way back.
+    const reloaded = (await w.fake.page(S, "orders")) as {
+      orders: { order: Record<string, unknown> }[];
+    };
+    expect(reloaded.orders.map((o) => o.order["tab"])).not.toContain("posted");
+  });
+
+  test("an order a fresh page received but never acknowledged is sent to the next fresh page", async () => {
+    const w = world();
+    await show(w, S, 41, 7);
+    await w.fake.callTool("threadhawk_open", { tab: "posted" }, S);
+    const dead = (await w.fake.page(S, "orders")) as {
+      orders: { order: Record<string, unknown> }[];
+    };
+    const next = (await w.fake.page(S, "orders")) as {
+      orders: { order: Record<string, unknown> }[];
+    };
+    expect(dead.orders.map((o) => o.order["tab"])).toContain("posted");
+    expect(next.orders.map((o) => o.order["tab"])).toContain("posted");
   });
 });

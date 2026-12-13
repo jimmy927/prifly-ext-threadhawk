@@ -115,7 +115,10 @@ export class Chip {
     if ("refusal" in found) return failedItem(oneLine(found.refusal), click);
     const answer = await call(found.target, "GET", "products?counts=1");
     const parsed = ApiProducts.safeParse(answer.body);
-    if (answer.status < 200 || answer.status > 299 || !parsed.success) {
+    const answered = answer.status >= 200 && answer.status <= 299;
+    if (answered && !parsed.success)
+      return failedItem("Threadhawk's answer was not understood", click);
+    if (!answered || !parsed.success) {
       const problem = problemOf(found.target, answer);
       return failedItem(oneLine(sayProblem(problem)), click);
     }

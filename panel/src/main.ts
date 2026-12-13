@@ -14,7 +14,15 @@ import { makeHost } from "./host";
 import { Poller } from "./poll";
 import { mayReloadByItself, newTracker, observe } from "./reload";
 import { UnsavedSync } from "./unsaved";
-import { type Problem, renderBar, renderNote, type Shell, wordsFor } from "./words";
+import {
+  type Bars,
+  barsHtml,
+  Painter,
+  type Problem,
+  renderNote,
+  type Shell,
+  wordsFor,
+} from "./words";
 
 type Mount = { mount(el: HTMLElement, host: unknown): { unmount(): void } };
 
@@ -34,18 +42,17 @@ function followLook(): void {
   });
 }
 
-type Bars = { stopped: boolean; newer: boolean };
+const painter = new Painter();
 
 function drawBars(bars: Bars, mounted: boolean): void {
-  const parts = [
-    mounted && bars.stopped ? renderBar("stopped") : "",
-    mounted && bars.newer ? renderBar("newer") : "",
-  ];
-  $("bars").innerHTML = parts.join("");
+  painter.paint(barsHtml(bars, mounted), (html) => {
+    $("bars").innerHTML = html;
+  });
 }
 
 class ShellApp {
   private mounted = false;
+  private loading = false;
   private version = "";
   private pendingNewer = false;
   private retry: number | null = null;
@@ -60,11 +67,23 @@ class ShellApp {
     post: (message) => window.parent.postMessage(message, "*"),
     seen: (screen) => this.seen(screen),
   });
-  private readonly poller = new Poller(this.channel, (order) => this.host.deliver(order), {
-    set: (fn, ms) => window.setTimeout(fn, ms),
-    clear: (h) => window.clearTimeout(h as number),
-    visible: () => document.visibilityState === "visible",
-  });
+  private readonly poller = new Poller(
+    this.channel,
+    (order) => this.host.deliver(order),
+    {
+      set: (fn, ms) => window.setTimeout(fn, ms),
+      clear: (h) => window.clearTimeout(h as number),
+      visible: () => document.visibilityState === "visible",
+    },
+    () => this.restarted(),
+  );
+
+  /** The extension restarted: it forgot what is on screen and the orders queued before. */
+  private restarted(): void {
+    this.host.resend();
+    this.host.deliver({ kind: "writing", matchId: null });
+    this.host.deliver({ kind: "changed" });
+  }
 
   private health(up: boolean): void {
     this.bars.stopped = !up;
@@ -90,6 +109,17 @@ class ShellApp {
   }
 
   async load(): Promise<void> {
+    // One load at a time, and none once the page is up (a timed retry racing the Try again button).
+    if (this.loading || this.mounted) return;
+    this.loading = true;
+    try {
+      await this.loadOnce();
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  private async loadOnce(): Promise<void> {
     const reply = await this.channel.get("bundle");
     if (!reply.ok) return this.show({ state: "stopped" });
     const a = reply.data as Record<string, unknown>;

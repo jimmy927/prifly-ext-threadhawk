@@ -67,6 +67,19 @@ describe("threadhawk_save_draft", () => {
   });
 });
 
+describe("a gateway answer that is not Threadhawk's", () => {
+  test("a non-JSON 504 on a write says it may have gone through", async () => {
+    const w = world();
+    w.srv.intercept = (seen) =>
+      seen.method === "POST"
+        ? new Response("<html>Gateway Time-out</html>", { status: 504 })
+        : undefined;
+    const text = await w.fake.callTool("threadhawk_save_draft", { text: "x", match: 41 }, S);
+    expect(text).toContain("Not done:");
+    expect(text).toContain("may have gone through");
+  });
+});
+
 describe("approve and skip", () => {
   const three = () => [
     makeCard({ matchId: 1, threadId: 11, title: "One" }),

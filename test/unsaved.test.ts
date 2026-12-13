@@ -173,4 +173,13 @@ describe("the tools and the kept text", () => {
       "which to keep",
     );
   });
+
+  test("a null for a card nothing is held for is accepted quietly, and an older text arriving later does not undo it", async () => {
+    const w = world();
+    expect(await save(w, "a", 9, null, 5)).toMatchObject({ ok: true });
+    expect((await load(w, "a")).entries).toEqual([]);
+    // A timed-out attempt arriving late with a lower number.
+    expect(await save(w, "a", 9, "late", 4)).toMatchObject({ ok: true });
+    expect((await load(w, "a")).entries).toEqual([]);
+  });
 });
