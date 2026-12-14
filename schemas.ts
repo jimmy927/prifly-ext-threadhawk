@@ -169,3 +169,15 @@ export const REVIEW_ACTIONS = ["save", "approve", "skip", "posted", "reopen"] as
 export const REPLY_LIMIT = 40_000;
 export const EVALUATION_TEXT_LIMIT = 2_000;
 export const SKIP_REASON_LIMIT = 300;
+
+/** The write fields a page may send through the bridge, checked with the limits the server has. */
+export const SkipReasonIn = z.string().min(1).max(SKIP_REASON_LIMIT);
+export const EvaluationIn = z.strictObject({
+  relevance: z.number().int().min(0).max(100).optional(),
+  asks: z.string().min(1).max(EVALUATION_TEXT_LIMIT).optional(),
+  fit: z.string().min(1).max(EVALUATION_TEXT_LIMIT).optional(),
+  angle: z.string().min(1).max(EVALUATION_TEXT_LIMIT).optional(),
+  promoPolicy: z.enum(PROMO_POLICIES).optional(),
+  audience: z.string().min(1).max(100).nullable().optional(),
+  model: z.string().min(1).max(100),
+});

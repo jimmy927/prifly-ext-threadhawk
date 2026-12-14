@@ -59,9 +59,17 @@ export function preparedText(card: QueueCard, now: number): string {
           `FLAGGED: the check says the reply ${card.draftFlag}. Tell the person this before anything is typed.`,
           "",
         ];
+  const stale =
+    card.draftStaleAt === null
+      ? []
+      : [
+          "STALE: Threadhawk marks this reply stale, so it may no longer fit the thread. Tell the person before anything is typed.",
+          "",
+        ];
   const window = windowNote(card, now) ?? "no reply window stated";
   return [
     ...flag,
+    ...stale,
     `Ready to post: ${label(card)}, match ${card.matchId}.`,
     `Thread address: ${card.url}`,
     ...(card.linkUrl === null ? [] : [`Article link: ${card.linkUrl}`]),

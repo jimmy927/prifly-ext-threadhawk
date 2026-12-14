@@ -138,8 +138,8 @@ const MOVES = {
     "They move to Skipped. Back to review brings each one back.",
   ],
   approve: [
-    "It moves to Approved. The person still presses Post.",
-    "They move to Approved. The person still presses Post on each.",
+    "It moves to Approved. You still press Post yourself.",
+    "They move to Approved. You still press Post yourself on each.",
   ],
 } as const;
 
@@ -262,7 +262,9 @@ async function sendEach(
     if (result.ok) {
       sent.done.push(card);
       env.hawk.wrote(env.session, card.matchId, false);
-      if (why !== undefined && older.seen) sent.unstored = true;
+      // A Threadhawk that takes a skip and answers without `evaluation` ignored the reason too.
+      const ignored = result.acted.evaluation === undefined;
+      if (why !== undefined && (older.seen || ignored)) sent.unstored = true;
       continue;
     }
     const text = result.unknown ? NO_ANSWER : sayProblem(result.problem);

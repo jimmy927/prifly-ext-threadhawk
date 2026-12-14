@@ -36,6 +36,7 @@ export const ProductArgs = z.object({ product: z.string().trim().min(1).optional
 
 export const ThreadArgs = z.object({
   threadId: z.coerce.number().int().positive().optional(),
+  match: z.coerce.number().int().positive().optional(),
   forReply: z.boolean().optional(),
 });
 
@@ -202,61 +203,45 @@ async function cardLines(env: Env, matchId: number): Promise<string[]> {
   return lines;
 }
 
-/** Where to look for a thread's match, most likely first. */
-const SEARCH_TABS = [
-  "review",
-  "draft",
-  "approved",
-  "skipped",
-  "posted",
-  "parked",
-  "judge",
-  "rejected",
-];
+const PASS_MATCH = "To evaluate or write for this thread, pass `match` (the queue card names it).";
 
-/**
- * The match a thread belongs to when only the thread id is known: Threadhawk has no route for it, so the
- * queues are read, the product on screen first. Null when none lists it (a long queue is cut).
- */
-async function matchOfThread(env: Env, threadId: number): Promise<number | null> {
-  const all = await readProducts(env);
-  if (!all.ok) return null;
-  const onScreen = screenOf(env)?.product;
-  const products = [...all.value].sort(
-    (a, b) => Number(b.id === onScreen) - Number(a.id === onScreen),
-  );
-  for (const tab of SEARCH_TABS) {
-    for (const product of products) {
-      const path = `queue?${new URLSearchParams({ product: product.id, status: tab })}`;
-      const got = await read(env.target, path, ApiQueue);
-      const hit = got.ok ? got.data.cards.find((c) => c.threadId === threadId) : undefined;
-      if (hit !== undefined) return hit.matchId;
+/** The thread and card a call is about: `match` (the card gives the thread), else `threadId`, else the screen. */
+async function aboutOf(
+  env: Env,
+  a: z.infer<typeof ThreadArgs>,
+): Promise<Got<{ threadId: number; matchId: number | null; lines: string[] }>> {
+  if (a.match !== undefined) {
+    const card = await readCard(env, a.match);
+    if (!card.ok) return card;
+    const own = card.value.threadId;
+    if (a.threadId !== undefined && a.threadId !== own) {
+      return {
+        ok: false,
+        text: `${NOT_DONE} match ${a.match} belongs to thread ${own}, not thread ${a.threadId}.`,
+      };
     }
+    return {
+      ok: true,
+      value: { threadId: own, matchId: a.match, lines: await cardLines(env, a.match) },
+    };
   }
-  return null;
+  const screen = screenOf(env);
+  const threadId = a.threadId ?? screen?.threadId ?? null;
+  if (threadId === null) return { ok: false, text: `${NOT_DONE} ${NO_CARD}` };
+  if (screen !== null && screen.threadId === threadId && screen.matchId !== null) {
+    const lines = await cardLines(env, screen.matchId);
+    return { ok: true, value: { threadId, matchId: screen.matchId, lines } };
+  }
+  return { ok: true, value: { threadId, matchId: null, lines: [PASS_MATCH] } };
 }
 
 export async function runThread(env: Env, a: z.infer<typeof ThreadArgs>): Promise<string> {
-  const screen = screenOf(env);
-  const threadId = a.threadId ?? screen?.threadId ?? null;
-  if (threadId === null) return `${NOT_DONE} ${NO_CARD}`;
+  const about = await aboutOf(env, a);
+  if (!about.ok) return about.text;
+  const { threadId, matchId, lines } = about.value;
   const thread = await apiGet(env.target, `thread/${threadId}`, ApiThread);
-  const onScreen = screen !== null && screen.threadId === threadId && screen.matchId !== null;
-  const head: string[] = [];
-  if (onScreen && screen.matchId !== null) {
-    head.push(...(await cardLines(env, screen.matchId)));
-    if (a.forReply === true) await markWriting(env, screen.matchId);
-  } else {
-    const matchId = await matchOfThread(env, threadId);
-    head.push(
-      ...(matchId === null
-        ? [
-            `Match id: not found in the queues; take it from the queue card to evaluate this thread.`,
-          ]
-        : await cardLines(env, matchId)),
-    );
-  }
-  return [...head, ...(head.length > 0 ? [""] : []), formatThread(thread)].join("\n");
+  if (matchId !== null && a.forReply === true) await markWriting(env, matchId);
+  return [...lines, "", formatThread(thread)].join("\n");
 }
 
 /** The page shows "the session is writing this reply", when that card has none. */

@@ -105,13 +105,18 @@ const queueSpec: Spec<z.infer<typeof QueueArgs>> = {
 const threadSpec: Spec<z.infer<typeof ThreadArgs>> = {
   name: "threadhawk_thread",
   description:
-    "Read a thread's whole stored body as Markdown (the post and its replies). Without threadId it is the thread on screen in this session; then the answer also names the match id, title, venue, promo policy, whether it has a reply and whether the person has typed text in the page that is not saved. Set forReply when you read it in order to write its reply: the page then shows that you are writing it. Read-only.",
+    "Read a thread's whole stored body as Markdown (the post and its replies). With `match` it is that card's thread; without threadId or match it is the thread on screen in this session; with threadId alone only the thread is read (pass `match` to evaluate it); then the answer also names the match id, title, venue, promo policy, whether it has a reply and whether the person has typed text in the page that is not saved. Set forReply when you read it in order to write its reply: the page then shows that you are writing it. Read-only.",
   inputSchema: {
     type: "object",
     properties: {
       threadId: {
         type: "number",
         description: "The card's thread id; left out, the thread on screen.",
+      },
+      match: {
+        type: "number",
+        description:
+          "The card's match id (the queue names it): the card's thread is read, with its facts. Use it before threadhawk_evaluate.",
       },
       forReply: {
         type: "boolean",

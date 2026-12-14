@@ -27,6 +27,7 @@ import {
 } from "./schemas";
 import { checkSentence, HELD_NOTE, NO_ANSWER } from "./tools-write";
 
+const AUDIENCE_LIMIT = 100;
 const Text = z.string().trim().min(1).max(EVALUATION_TEXT_LIMIT);
 
 const FIELDS = ["relevance", "asks", "fit", "angle", "promoPolicy", "audience"] as const;
@@ -34,12 +35,12 @@ const FIELDS = ["relevance", "asks", "fit", "angle", "promoPolicy", "audience"] 
 export const EvaluateArgs = z
   .object({
     match: z.coerce.number().int().positive().optional(),
-    relevance: z.coerce.number().int().min(0).max(100).optional(),
+    relevance: z.number().int().min(0).max(100).optional(),
     asks: Text.optional(),
     fit: Text.optional(),
     angle: Text.optional(),
     promoPolicy: z.enum(PROMO_POLICIES).optional(),
-    audience: z.string().trim().min(1).nullable().optional(),
+    audience: z.string().trim().min(1).max(AUDIENCE_LIMIT).nullable().optional(),
     model: z.string().trim().min(1).max(100),
     reply: z.string().min(1).max(REPLY_LIMIT).optional(),
   })
@@ -60,8 +61,8 @@ function evaluationOf(a: Args): EvaluationIn {
   return out;
 }
 
-const TOO_OLD =
-  "this Threadhawk cannot save evaluations yet (it needs the next deploy), so nothing was saved, the reply included. threadhawk_save_draft still works for the reply alone.";
+const tooOld = (said: string): string =>
+  `this Threadhawk refused the request with HTTP 400 (${said}): most likely it cannot save evaluations yet (it needs the next deploy). Nothing was saved, the reply included. threadhawk_save_draft still works for the reply alone.`;
 
 /** The saved evaluation as the server answered it: only the parts that are there. */
 function evaluationLines(acted: ApiActed): string[] {
@@ -94,6 +95,7 @@ function ignored(w: Saved): string {
     w.thread,
   ];
   if (w.reply) lines.push(`The reply was saved as a draft. ${checkSentence(w.acted)}`);
+  if (w.reply && w.held) lines.push(HELD_NOTE);
   return lines.join("\n");
 }
 
@@ -118,11 +120,12 @@ export async function runEvaluate(env: Env, a: Args): Promise<string> {
   if (a.reply !== undefined) body.draft = a.reply;
   const done = await postAct(env.target, body);
   if (!done.ok) {
-    if (refusesNewFields(done)) return `${NOT_DONE} ${TOO_OLD}`;
+    if (refusesNewFields(done)) return `${NOT_DONE} ${tooOld(done.problem.message)}`;
     return `${NOT_DONE} ${done.unknown ? NO_ANSWER : sayProblem(done.problem)}`;
   }
   const acted = done.acted;
-  const reply = a.reply !== undefined && acted.draft?.body === a.reply;
+  // The server may trim the text, so a draft in the answer is what shows the reply was saved.
+  const reply = a.reply !== undefined && acted.draft !== null;
   env.hawk.wrote(env.session, id, reply);
   const thread = `Thread: ${label(card.value)}, match ${id}.`;
   const saved: Saved = { acted, card: card.value, thread, reply, held };

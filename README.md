@@ -17,13 +17,16 @@ Read (they work against any Threadhawk with `/api/v1`):
   `offset` = 0, `limit` = 20, at most 100): the cards as Markdown, with
   relevance, audience, who evaluated, skip reason, the thread's address, the
   article link and the posted address. `draft` is the threads waiting to be read.
-- `threadhawk_thread` (`threadId` optional = the thread on screen, `forReply`):
+- `threadhawk_thread` (`match` optional = the card's thread, `threadId`
+  optional = that thread only, neither = the thread on screen, `forReply`):
   a thread's whole stored text; the answer also names the match id, title,
   venue, promo policy, relevance, audience, who evaluated, skip reason, the
   thread's address, the article link, the posted address, whether it has a
   reply and whether the person has typed text in the page that is not saved.
-  Read by `threadId` alone, the match is found in the queues, so the thread
-  can be evaluated.
+  `match` with a `threadId` that is not its thread is refused. Read by
+  `threadId` alone, only the thread is read and the answer says to pass
+  `match` (from the queue card) to evaluate it; `forReply` with `match` marks
+  that card as being written.
 - `threadhawk_product` (`product` optional): the product's approved facts and
   the audience keys (with status).
 - `threadhawk_prepare_post` (`match` optional): read-only. For an approved

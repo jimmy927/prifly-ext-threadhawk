@@ -14,11 +14,12 @@
  */
 
 import type { PanelRequest } from "@prifly/extension-api";
+import { z } from "zod";
 import { type ActBody, call } from "./client";
 import type { Hawk } from "./hawk";
 import { cursorOf, parseScreen } from "./orders";
 import { allowedGet } from "./paths";
-import { REPLY_LIMIT, REVIEW_ACTIONS } from "./schemas";
+import { EvaluationIn, REPLY_LIMIT, REVIEW_ACTIONS, SkipReasonIn } from "./schemas";
 
 export type Bridged = { status: number; body: unknown };
 
@@ -27,30 +28,20 @@ const refused = (message: string, status = 400): Bridged => ({
   body: { ok: false, message },
 });
 
+const ActIn = z.strictObject({
+  matchId: z.number().int().positive(),
+  action: z.enum(REVIEW_ACTIONS),
+  draft: z.string().max(REPLY_LIMIT).optional(),
+  postedUrl: z.string().optional(),
+  postedElsewhere: z.boolean().optional(),
+  skipReason: SkipReasonIn.optional(),
+  evaluation: EvaluationIn.optional(),
+});
+
 /** A body that is the dashboard's act, with nothing else in it. */
 export function actBodyOf(raw: unknown): ActBody | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const r = raw as Record<string, unknown>;
-  const allowed = new Set(["matchId", "action", "draft", "postedUrl", "postedElsewhere"]);
-  if (Object.keys(r).some((key) => !allowed.has(key))) return null;
-  const action = REVIEW_ACTIONS.find((each) => each === r["action"]);
-  const id = r["matchId"];
-  if (action === undefined || typeof id !== "number" || !Number.isInteger(id) || id <= 0)
-    return null;
-  const body: ActBody = { matchId: id, action };
-  if (r["draft"] !== undefined) {
-    if (typeof r["draft"] !== "string" || r["draft"].length > REPLY_LIMIT) return null;
-    body.draft = r["draft"];
-  }
-  if (r["postedUrl"] !== undefined) {
-    if (typeof r["postedUrl"] !== "string") return null;
-    body.postedUrl = r["postedUrl"];
-  }
-  if (r["postedElsewhere"] !== undefined) {
-    if (typeof r["postedElsewhere"] !== "boolean") return null;
-    body.postedElsewhere = r["postedElsewhere"];
-  }
-  return body;
+  const parsed = ActIn.safeParse(raw);
+  return parsed.success ? (parsed.data as ActBody) : null;
 }
 
 async function bridge(

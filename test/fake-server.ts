@@ -284,7 +284,8 @@ function applyAction(card: Card, b: ActIn): Response | null {
   switch (b.action) {
     case "save":
       if (b.draft !== undefined) {
-        card.draft = b.draft;
+        // The server trims the text it stores.
+        card.draft = b.draft.trim();
         card.draftOrigin = "edited";
         card.draftFlag = b.draft.includes("FLAG") ? FLAG : null;
       }

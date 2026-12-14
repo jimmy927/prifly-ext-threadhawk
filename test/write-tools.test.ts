@@ -104,7 +104,7 @@ describe("approve and skip", () => {
       "Two · r/rts (no reply yet: Threadhawk's server writes one with Gemini 3.8 Flash)",
     );
     expect(spec?.content).toContain("Three · r/rts (check: it names it without disclosure)");
-    expect(spec?.details).toContain("The person still presses Post on each.");
+    expect(spec?.details).toContain("You still press Post yourself on each.");
     expect((spec as { allow?: unknown }).allow).toEqual({
       scope: "approve",
       label: "approving replies",
@@ -377,6 +377,14 @@ describe("moving the page on after posted or skipped", () => {
     const text = await typing.fake.callTool("threadhawk_posted", POSTED, S);
     expect(text).not.toContain("Next on screen");
     expect(text).not.toContain("Nothing is left");
+  });
+
+  test("the approve card is read by the person: one thread says You still press Post yourself", async () => {
+    const w = world(cards());
+    await w.fake.callTool("threadhawk_approve", { matches: [1] }, S);
+    expect(w.fake.confirms[0]?.details).toContain(
+      "It moves to Approved. You still press Post yourself.",
+    );
   });
 
   test("approve never moves on", async () => {
